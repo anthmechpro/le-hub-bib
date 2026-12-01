@@ -1,0 +1,604 @@
+<!DOCTYPE html>
+<html lang="fr">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="robots" content="noindex,nofollow">
+<title>Réservation des espaces</title>
+<link rel="icon" href="assets/favicon.svg" type="image/svg+xml">
+<link rel="stylesheet" href="assets/bib.css">
+<style>
+/* frise propre au module */
+.tlw{overflow-x:auto}
+.tl{user-select:none;min-width:760px}
+.tl-row{display:grid;grid-template-columns:130px 1fr;min-height:38px}
+.tl-row+.tl-row{border-top:1px solid var(--line2)}
+.tl-row.head{min-height:20px}
+.tl-lab{padding:9px 8px 0 0;font-size:13px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.tl-hours{position:relative;height:20px}
+.tl-hours span{position:absolute;font-size:11px;color:var(--mute);transform:translateX(-50%)}
+.tl-track{position:relative;display:grid}
+.cell{border-left:1px solid #f6f5f1;cursor:pointer}
+.cell.h{border-left-color:var(--line)}
+.cell:hover{background:var(--brand-soft)}
+.cell.out{background:#f5f4f0;cursor:not-allowed}
+.cell.out.soft{background:#fbfbf8;cursor:pointer}
+.cell.out.soft:hover{background:var(--brand-soft)}
+.blk{position:absolute;top:5px;bottom:5px;border-radius:5px;padding:3px 6px;font-size:12px;overflow:hidden;white-space:nowrap;text-overflow:ellipsis;cursor:pointer;z-index:2;line-height:1.5}
+.blk.res{background:var(--res)}
+.blk.hon{background:var(--hon);color:#fff}
+.blk.opt{background:#fff;border:1.5px dashed var(--res)}
+.blk.anim{box-shadow:inset 0 -4px 0 var(--brand)}
+.blk:hover{filter:brightness(.95)}
+.setup{position:absolute;top:13px;bottom:13px;background:repeating-linear-gradient(45deg,#fbd9a0,#fbd9a0 2px,transparent 2px,transparent 5px);border-radius:3px;z-index:1;pointer-events:none}
+.cursor{position:absolute;top:0;bottom:0;width:1.5px;background:var(--ink);pointer-events:none;z-index:3;opacity:.35}
+/* semaine */
+.wkw{overflow-x:auto}
+table.wk{width:100%;border-collapse:collapse;table-layout:fixed;min-width:820px}
+table.wk th,table.wk td{border-bottom:1px solid var(--line2);padding:5px;vertical-align:top}
+table.wk td+td,table.wk th+th{border-left:1px solid var(--line2)}
+table.wk th{font-size:12px;font-weight:500;color:var(--soft);cursor:pointer;padding:8px 5px}
+table.wk th:hover{color:var(--ink)}
+table.wk th.cl,table.wk td.cl{background:#fbfbf8;color:var(--mute)}
+table.wk th.td{color:var(--ink);font-weight:700;box-shadow:inset 0 -2px 0 var(--brand)}
+table.wk td.lab{width:120px;font-size:13px;padding-top:8px}
+.wi{border-radius:4px;padding:3px 5px;margin:2px 0;font-size:11.5px;cursor:pointer;line-height:1.3;overflow:hidden;white-space:nowrap;text-overflow:ellipsis}
+.wi.res{background:var(--res)}
+.wi.hon{background:var(--hon);color:#fff}
+.wi.opt{border:1.5px dashed var(--res)}
+.wi.anim{box-shadow:inset 3px 0 0 var(--brand)}
+</style>
+</head>
+<body>
+<main id="main"></main>
+<div class="ov" id="ov"></div>
+<aside class="drawer" id="drawer" aria-label="Réservation"></aside>
+
+<script src="assets/core.js"></script>
+<script src="assets/plan.js"></script>
+<script>
+'use strict';
+const {$,addD,today,nowMin,hm,dur,t2m,m2t,MOIS,longDate,shortDate,pd,monday,esc,norm,trunc,pct,fmtP,clone,opts,toast,ask,openRange,specialOf,common}=BIB;
+const KEY='bib-espaces';
+const ANIM='Animation BIB';
+const OBJ_A=['Écoute musicale','Pratique musicale',ANIM,'Accueil de groupes','Service ville','Interne (réunion, visio)','Spectacle','Conférence, rencontre','Projection'];
+const OBJ_B=OBJ_A.slice(2);
+
+/* Modèles de réservation : ils décident des règles et des champs de la fiche */
+const MODELS={
+ salon:{label:'Salon : créneau de 30 min ou 1 h, carte obligatoire',short:'30 min ou 1 h',mode:'fixed',durations:[30,60],age:1,card:1,loc:1,objet:OBJ_A},
+ carrel:{label:'Carrel : 2 h max par jour et par carte, matériel prêté',short:'2 h max',mode:'max',max:120,age:1,card:1,loc:1,materials:1},
+ salle:{label:'Salle : créneau libre, installation et rangement',short:'créneau libre',mode:'free',age:1,ageLabel:"Tranche d'âge visée",objet:OBJ_A,setup:1},
+ atelier:{label:'Atelier pro : créneau libre, usage interne et partenaires',short:'créneau libre · pro',mode:'free',objet:OBJ_B,staff:1}
+};
+const DEF_PLAN={height:200,shapes:[
+ {id:'Lrdc',kind:'label',name:'Rez-de-chaussée',x:20,y:4,w:180,h:22},
+ {id:'Letage',kind:'label',name:'Étage',x:240,y:4,w:120,h:22},
+ {id:'SM',kind:'space',name:'Salon de musique',model:'salon',cap:10,x:20,y:30,w:190,h:76},
+ {id:'AUD',kind:'space',name:'Auditorium',model:'salle',cap:80,x:20,y:116,w:190,h:76},
+ {id:'A1',kind:'space',name:'Atelier A1',model:'atelier',cap:15,x:240,y:30,w:240,h:76},
+ {id:'A2',kind:'space',name:'Atelier A2',model:'atelier',cap:15,x:490,y:30,w:240,h:76},
+ {id:'C1',kind:'space',name:'Carrel C1',model:'carrel',cap:12,x:740,y:30,w:240,h:76},
+ {id:'C2',kind:'space',name:'Carrel C2',model:'carrel',cap:8,x:240,y:116,w:240,h:76},
+ {id:'C3',kind:'space',name:'Carrel C3',model:'carrel',cap:8,x:490,y:116,w:240,h:76},
+ {id:'C4',kind:'space',name:'Carrel C4',model:'carrel',cap:8,x:740,y:116,w:240,h:76}]};
+const DEF_DATA=()=>({v:1,res:[],seq:1,plan:clone(DEF_PLAN),gridStart:480,gridEnd:1320,materials:['Télécommande','Câble HDMI','Stylet'],tickerAuto:true,updated:Date.now()});
+
+/* ---------- données ---------- */
+let D;
+function load(){const j=BIB.read(KEY);D=Object.assign(DEF_DATA(),j||{});if(!D.plan||!Array.isArray(D.plan.shapes))D.plan=clone(DEF_PLAN);if(!j)persist()}
+function persist(){D.updated=Date.now();BIB.write(KEY,D)}
+function commit(msg){persist();render();if(msg)toast(msg)}
+const SPACES=()=>D.plan.shapes.filter(s=>s.kind==='space');
+function sp(id){const s=D.plan.shapes.find(x=>x.id===id&&x.kind==='space');
+ if(s)return Object.assign({},MODELS[s.model]||MODELS.salle,{id:s.id,name:s.name,cap:+s.cap||1,model:s.model});
+ return Object.assign({},MODELS.salle,{id,name:'Espace supprimé',cap:999,gone:true});}
+const occ=r=>[r.start-(r.setup||0),r.end+(r.teardown||0)];
+const active=r=>r.status!=='cancelled';
+const resOn=(space,date)=>D.res.filter(r=>r.space===space&&r.date===date&&active(r)).sort((a,b)=>a.start-b.start);
+const stateOf=r=>r.status==='cancelled'?'cancelled':r.honored?'hon':r.status==='option'?'opt':'res';
+const STATE_LABEL={res:'Réservée',hon:'Honorée (présent)',opt:'Option à confirmer',cancelled:'Annulée'};
+const spName=r=>{const s=sp(r.space);return s.gone?(r.spaceName||s.name):s.name};
+const who=r=>r.partner||!sp(r.space).card?r.nom+(r.prenom?` (${r.prenom})`:''):[r.nom.toUpperCase(),r.prenom].filter(Boolean).join(' ');
+const hasCard=r=>!!(r.card&&r.card.trim())||!!r.hasCard;
+const nextOpen=(d,n=0)=>{let x=addD(d,n);for(let i=0;i<14&&!openRange(x);i++)x=addD(x,1);return x};
+
+function blank(space,date,start){
+ const s=sp(space),rng=openRange(date);
+ let end=start+(s.mode==='max'?120:60);
+ if(s.mode!=='free'&&rng)end=Math.min(end,rng.c);
+ return {id:null,space,date,start,end,setup:0,teardown:0,partner:false,nom:'',prenom:'',age:'',card:'',location:'',count:1,objet:'',materials:[],matReturned:false,agent:'',honored:false,status:'confirmed',notes:'',recId:null,created:Date.now(),repeat:'none',until:addD(date,28)};
+}
+function validate(r){
+ const e=[],s=sp(r.space),rng=openRange(r.date);
+ if(s.gone)e.push("Cet espace n'existe plus : choisissez-en un autre.");
+ if(!r.nom.trim())e.push(r.partner?'Indiquez le nom de la structure.':'Indiquez le nom.');
+ if(!r.partner&&s.card&&!r.prenom.trim())e.push('Indiquez le prénom.');
+ if(s.card&&!r.partner&&!r.card.trim())e.push('Le n° de carte est obligatoire pour ce service (sauf association ou partenaire).');
+ if(!(r.count>=1))e.push('Indiquez le nombre de personnes.');else if(r.count>s.cap)e.push(`Jauge dépassée : ${s.cap} personnes maximum.`);
+ if(s.objet&&!r.objet)e.push("Choisissez l'objet de la réservation.");
+ if(!r.agent)e.push("Indiquez l'agent qui prend la réservation.");
+ if(!(r.end>r.start))e.push("L'heure de fin doit être après l'heure de début.");
+ if(s.mode!=='free'){
+  if(!rng)e.push('La bibliothèque est fermée ce jour-là.');
+  else if(r.start<rng.o||r.end>rng.c)e.push(`Ce créneau sort des horaires d'ouverture (${hm(rng.o)} – ${hm(rng.c)}).`);
+ }
+ if(s.mode==='fixed'&&!s.durations.includes(r.end-r.start))e.push('Cet espace se réserve par créneau de 30 min ou 1 h.');
+ if(s.mode==='max'&&r.end-r.start>s.max)e.push(`${dur(s.max)} maximum par réservation dans cet espace.`);
+ const[a,b]=occ(r);
+ const clash=D.res.find(x=>x.space===r.space&&x.date===r.date&&active(x)&&x.id!==r.id&&(()=>{const[c,d]=occ(x);return a<d&&c<b})());
+ if(clash)e.push(`Conflit avec la réservation « ${who(clash)} » (${hm(clash.start)} – ${hm(clash.end)}${clash.setup||clash.teardown?', installation et rangement compris':''}).`);
+ if(s.mode==='max'&&r.card.trim()){
+  const used=D.res.filter(x=>x.id!==r.id&&x.date===r.date&&active(x)&&sp(x.space).mode==='max'&&norm(x.card)===norm(r.card)).reduce((t,x)=>t+x.end-x.start,0);
+  if(used+(r.end-r.start)>s.max)e.push(`Cette carte a déjà ${dur(used)} réservée(s) en carrel ce jour-là : ${dur(s.max)} maximum par jour, pour l'usager comme pour son groupe.`);
+ }
+ return e;
+}
+function seed(){
+ const c=common(),A=c.agents,L=c.locations,d=nextOpen(today()),d1=nextOpen(d,1),d2=nextOpen(d1,1);
+ const ag=i=>A[i%A.length]||'Agent',lo=i=>L[i%L.length]||'';
+ const add=o=>{const r=Object.assign(blank(o.space,o.date,o.start),o);delete r.repeat;delete r.until;r.id=D.seq++;r.spaceName=sp(r.space).name;D.res.push(r);return r};
+ add({space:'SM',date:d,start:600,end:660,nom:'Martin',prenom:'Jules',age:'18-25 ans',card:'100234',location:lo(0),count:2,objet:'Écoute musicale',agent:ag(0),honored:true});
+ add({space:'SM',date:d,start:840,end:900,partner:true,nom:'Conservatoire',prenom:'M. Leroy',age:'12-17 ans',count:8,objet:'Pratique musicale',agent:ag(1)});
+ add({space:'SM',date:d,start:960,end:990,nom:'Benali',prenom:'Sami',age:'26-64 ans',card:'101552',location:lo(1),count:1,objet:'Pratique musicale',agent:ag(2),status:'option'});
+ add({space:'AUD',date:d,start:1110,end:1230,setup:60,teardown:30,partner:true,nom:'Les Amis du Cinéma',prenom:'Mme Garcia',age:'Tout public',count:60,objet:'Projection',agent:ag(0)});
+ add({space:'A1',date:d,start:540,end:690,partner:true,nom:'Service Jeunesse – Ville',count:12,objet:'Service ville',agent:ag(1),honored:true});
+ add({space:'A1',date:d,start:840,end:960,nom:'Atelier numérique seniors',count:10,objet:ANIM,agent:ag(0)});
+ add({space:'C1',date:d,start:600,end:720,nom:'Durand',prenom:'Manon',age:'18-25 ans',card:'100991',location:lo(0),count:9,materials:['Câble HDMI'],agent:ag(2),honored:true});
+ add({space:'C2',date:d,start:780,end:900,nom:'Petit',prenom:'Lina',age:'12-17 ans',card:'102010',location:lo(2),count:4,agent:ag(1)});
+ add({space:'C3',date:d,start:900,end:990,nom:'Roux',prenom:'Hugo',age:'18-25 ans',card:'103456',location:lo(0),count:3,materials:['Télécommande','Stylet'],agent:ag(0)});
+ add({space:'C4',date:d,start:660,end:780,partner:true,nom:'Mission locale',prenom:'M. Moreau',age:'18-25 ans',count:6,agent:ag(2)});
+ add({space:'AUD',date:d2,start:600,end:720,setup:30,teardown:30,nom:'Spectacle jeune public',age:'0-5 ans',count:45,objet:ANIM,agent:ag(0)});
+ add({space:'A2',date:d1,start:600,end:720,nom:"Réunion d'équipe",count:8,objet:'Interne (réunion, visio)',agent:ag(1)});
+ add({space:'SM',date:d1,start:660,end:720,nom:'Lefèvre',prenom:'Tom',age:'12-17 ans',card:'104220',location:lo(1),count:3,objet:'Pratique musicale',agent:ag(3)});
+ add({space:'C2',date:d1,start:600,end:720,nom:'Moreau',prenom:'Inès',age:'18-25 ans',card:'102777',location:lo(0),count:5,materials:['Stylet'],agent:ag(3)});
+ const rec='R'+D.seq++;
+ for(let k=0;k<5;k++)add({space:'A2',date:addD(d,7*k),start:1020,end:1140,partner:true,nom:"Club d'échecs",prenom:'M. Dubois',count:12,objet:'Accueil de groupes',agent:ag(0),recId:rec});
+}
+function anonymize(months,silent){
+ const c=new Date();c.setMonth(c.getMonth()-months);const cut=BIB.iso(c);let n=0;
+ D.res.forEach(r=>{if(r.date<cut&&!r.anon){r.hasCard=hasCard(r);if(!r.partner)r.nom='Anonymisé';r.prenom='';r.card='';r.notes='';r.anon=true;n++}});
+ if(n)commit(silent?null:`${n} réservation(s) anonymisée(s)`);else if(!silent)toast('Aucune réservation à anonymiser');
+ return n;
+}
+
+/* ---------- état de l'interface ---------- */
+const TABS=[{id:'day',label:'Jour'},{id:'week',label:'Semaine'},{id:'search',label:'Recherche'},{id:'stats',label:'Statistiques'},{id:'settings',label:'Paramètres'}];
+const ui={view:'day',date:null,time:600,drawer:null,draft:null,flash:null,q:'',qStatus:'',qSpace:'',stMode:'week',stDate:null,setTab:'plan'};
+function setDate(d){ui.date=d;const rng=openRange(d),G=gridRange();ui.time=(d===today())?Math.min(G[1]-30,Math.max(G[0],Math.floor(nowMin()/30)*30)):(rng?rng.o:600)}
+const gridRange=()=>[D.gridStart,D.gridEnd];
+
+/* ---------- rendu ---------- */
+function render(){
+ BIB.setActiveTab(ui.view);
+ BIB.ticker(tickerItems());
+ const m=$('#main');
+ if(ui.view==='settings'){renderSettings();renderDrawer();return}
+ m.innerHTML=ui.view==='day'?dayHTML():ui.view==='week'?weekHTML():ui.view==='search'?searchHTML():statsHTML();
+ if(ui.view==='search')renderResults();
+ renderDrawer();
+}
+function tickerItems(){
+ const T=today(),out=BIB.tickerBase();
+ if(D.tickerAuto){
+  D.res.filter(r=>r.date===T&&active(r)&&(sp(r.space).mode==='free'||r.objet===ANIM)).sort((a,b)=>a.start-b.start)
+   .forEach(r=>out.push(`${r.objet===ANIM?'★ ':''}${hm(r.start)}–${hm(r.end)} · ${spName(r)} · ${who(r)}${r.objet?' · '+r.objet:''}${r.status==='option'?' (option)':''}`));
+  const op=D.res.filter(r=>r.date>=T&&r.status==='option').length;
+  if(op)out.push(`${op} option(s) en attente de confirmation`);
+  out.push(...BIB.tickerUpcoming());
+ }
+ return out;
+}
+
+/* vue Jour */
+function dayHTML(){
+ const d=ui.date,rng=openRange(d),x=specialOf(d),all=D.res.filter(r=>r.date===d&&active(r));
+ let tOpts='';for(let m=D.gridStart;m<D.gridEnd;m+=30)tOpts+=`<option value="${m}" ${m===ui.time?'selected':''}>${hm(m)}</option>`;
+ const opt=all.filter(r=>r.status==='option').length,mat=all.filter(r=>r.materials&&r.materials.length&&!r.matReturned).length;
+ return `<div class="bar">
+  <button class="btn ic" data-act="dPrev" aria-label="Jour précédent">‹</button>
+  <h2>${longDate(d)}</h2>
+  <button class="btn ic" data-act="dNext" aria-label="Jour suivant">›</button>
+  <input type="date" class="pick" id="dayPick" value="${d}" title="Choisir une date" aria-label="Choisir une date">
+  ${d!==today()?'<button class="btn sm ghost" data-act="goToday">Aujourd\'hui</button>':''}
+  <span class="meta">${rng?`${hm(rng.o)} – ${hm(rng.c)}`:'<span class="pill c">Fermé</span>'}${x&&x.label?`<span class="pill">${esc(x.label)}</span>`:''}</span>
+  <span class="sp1"></span>
+  <span class="meta"><b>${all.length}</b> réservation${all.length>1?'s':''}${opt?` · <b>${opt}</b> option${opt>1?'s':''}`:''}${mat?` · <b>${mat}</b> matériel à rendre`:''}</span>
+  <select class="min" id="timeSel" title="Heure affichée sur le plan" aria-label="Heure affichée sur le plan">${tOpts}</select>
+  <button class="btn sm ghost" data-act="printDay">Imprimer</button>
+ </div>
+ <div class="card">${planHTML()}</div>
+ <div class="card tlw">${tlHTML()}</div>
+ <div class="legend"><span><i class="sw"></i>Libre</span><span><i class="sw res"></i>Réservé</span><span><i class="sw hon"></i>Honoré</span><span><i class="sw opt"></i>Option</span><span><i class="sw anim"></i>Animation BIB</span></div>`;
+}
+function planHTML(){
+ const d=ui.date,t=ui.time,rng=openRange(d);
+ return BIB.Plan.view({plan:D.plan,label:`Plan des espaces à ${hm(t)}`,state:shape=>{
+  const s=sp(shape.id),r=resOn(s.id,d).find(r=>{const[a,b]=occ(r);return a<=t&&t<b});
+  const sub=`${s.cap} places${s.staff?' · usage pro':''}`;
+  if(r)return {cls:stateOf(r),id:r.id,sub,l1:(t<r.start?'Installation · ':t>=r.end?'Rangement · ':'')+`${who(r)} · ${r.count}/${s.cap}`,badge:r.objet===ANIM?'BIB':null};
+  if(s.mode!=='free'&&(!rng||t<rng.o||t>=rng.c))return {cls:'closed',sub,l1:'Hors horaires'};
+  return {cls:'free',sub,l1:'Libre'};
+ }});
+}
+function tlHTML(){
+ const[G0,G1]=gridRange(),N=(G1-G0)/30,d=ui.date,rng=openRange(d);
+ const P=m=>Math.max(0,Math.min(100,(m-G0)/(G1-G0)*100));
+ let h=`<div class="tl"><div class="tl-row head"><div></div><div class="tl-hours">`;
+ for(let m=Math.ceil(G0/60)*60;m<G1;m+=60)h+=`<span style="left:${P(m)}%">${m/60}h</span>`;
+ h+='</div></div>';
+ for(const sh of SPACES()){
+  const s=sp(sh.id);
+  h+=`<div class="tl-row"><div class="tl-lab" title="${esc(s.name)} · ${s.cap} places · ${s.short}">${esc(s.name)}</div><div class="tl-track" style="grid-template-columns:repeat(${N},1fr)">`;
+  for(let i=0;i<N;i++){const m=G0+i*30,out=!rng||m<rng.o||m>=rng.c;h+=`<div class="cell${out?(s.mode==='free'?' out soft':' out'):''}${m%60===0?' h':''}" data-act="cell" data-s="${s.id}" data-m="${m}" title="${esc(s.name)} · ${hm(m)}"></div>`}
+  for(const r of resOn(s.id,d)){
+   const[a,b]=occ(r),an=r.objet===ANIM;
+   if(r.setup)h+=`<div class="setup" style="left:${P(a)}%;width:${P(r.start)-P(a)}%"></div>`;
+   if(r.teardown)h+=`<div class="setup" style="left:${P(r.end)}%;width:${P(b)-P(r.end)}%"></div>`;
+   h+=`<div class="blk ${stateOf(r)}${an?' anim':''}" data-act="open" data-id="${r.id}" style="left:${P(r.start)}%;width:${P(r.end)-P(r.start)}%" title="${esc(`${hm(r.start)}–${hm(r.end)} · ${who(r)} · ${r.count} pers.${r.objet?' · '+r.objet:''}`)}">${esc(who(r))}</div>`;
+  }
+  h+=`<div class="cursor" style="left:${P(ui.time)}%"></div></div></div>`;
+ }
+ return h+'</div>';
+}
+
+/* tiroir */
+function openForm(draft){ui.draft=draft;ui.drawer={type:'form'};ui.flash=null;renderDrawer()}
+function openDetail(id){ui.drawer={type:'detail',id};renderDrawer()}
+function closeDrawer(){ui.drawer=null;ui.draft=null;ui.flash=null;renderDrawer()}
+function renderDrawer(){
+ const dr=$('#drawer'),ov=$('#ov');
+ if(!ui.drawer){dr.classList.remove('open');ov.classList.remove('open');return}
+ dr.classList.add('open');ov.classList.add('open');
+ dr.innerHTML=`<button class="x" data-act="close" aria-label="Fermer">×</button>`+(ui.drawer.type==='form'?formHTML():detailHTML());
+}
+function timeOpts(from,to,val){let o='';for(let m=from;m<=to;m+=30)o+=`<option value="${m}" ${m===val?'selected':''}>${hm(m)}</option>`;return o}
+function normalize(){
+ const d=ui.draft,s=sp(d.space),rng=openRange(d.date);
+ if(!s.setup){d.setup=0;d.teardown=0}
+ if(!s.card)d.card='';if(!s.loc)d.location='';if(!s.age)d.age='';if(!s.materials)d.materials=[];
+ if(!s.objet)d.objet='';else if(d.objet&&!s.objet.includes(d.objet))d.objet='';
+ if(s.mode!=='free'&&rng){
+  if(d.start<rng.o||d.start>=rng.c)d.start=rng.o;
+  let L=d.end-d.start;
+  if(s.mode==='fixed'&&!s.durations.includes(L))L=60;
+  if(s.mode==='max'&&(L>s.max||L<30||L%30))L=Math.min(s.max,Math.max(30,Math.round(L/30)*30));
+  d.end=Math.min(rng.c,d.start+L);
+ }
+ if(d.end<=d.start)d.end=d.start+30;
+}
+function formHTML(){
+ const d=ui.draft,s=sp(d.space),rng=openRange(d.date),edit=!!d.id,c=common();
+ let times='',hint='';
+ if(s.mode==='free'){
+  times=`<div class="fg2"><div class="fg"><label for="f_start">Début</label><select id="f_start">${timeOpts(0,1410,d.start)}</select></div><div class="fg"><label for="f_end">Fin</label><select id="f_end">${timeOpts(30,1440,d.end)}</select></div></div>`;
+  if(s.setup){const so=v=>[0,15,30,45,60,90,120,180].map(m=>`<option value="${m}" ${m===v?'selected':''}>${m?dur(m):'—'}</option>`).join('');
+   times+=`<div class="fg2"><div class="fg"><label for="f_setup">Installation avant</label><select id="f_setup">${so(d.setup)}</select></div><div class="fg"><label for="f_teardown">Rangement après</label><select id="f_teardown">${so(d.teardown)}</select></div></div>`}
+  if(!rng||d.start<rng.o||d.end>rng.c)hint="Hors horaires d'ouverture : autorisé pour cet espace.";
+ }else if(!rng){times='<p class="err">Bibliothèque fermée ce jour-là.</p>'}
+ else{
+  const ds=s.mode==='fixed'?s.durations:[30,60,90,120].filter(m=>m<=s.max);
+  times=`<div class="fg2"><div class="fg"><label for="f_start">Début</label><select id="f_start" data-re>${timeOpts(rng.o,rng.c-30,d.start)}</select></div><div class="fg"><label for="f_dur">Durée</label><select id="f_dur">${ds.map(m=>`<option value="${m}" ${m===d.end-d.start?'selected':''}>${dur(m)}</option>`).join('')}</select></div></div>`;
+ }
+ const nameF=d.partner
+  ?`<div class="fg"><label for="f_nom">Structure</label><input id="f_nom" value="${esc(d.nom)}"></div><div class="fg"><label for="f_prenom">Personne référente</label><input id="f_prenom" value="${esc(d.prenom)}"></div>`
+  :s.mode==='free'
+  ?`<div class="fg"><label for="f_nom">Nom et prénom, ou raison sociale</label><input id="f_nom" value="${esc(d.nom)}"></div>`
+  :`<div class="fg2"><div class="fg"><label for="f_nom">Nom</label><input id="f_nom" value="${esc(d.nom)}"></div><div class="fg"><label for="f_prenom">Prénom</label><input id="f_prenom" value="${esc(d.prenom)}"></div></div>`;
+ const rule=s.staff?'Usage pro : services Ville, associations, interne.':s.mode==='max'?`Espace entier · ${dur(s.max)} max par jour et par carte.`:s.mode==='fixed'?'Créneau de 30 min ou 1 h.':'';
+ return `<h3>${edit?'Modifier':'Réserver'} · ${esc(s.name)}</h3>
+ <p class="sub">${longDate(d.date)}${rule?` · <span class="muted">${rule}</span>`:''}</p>
+ <div class="fg2"><div class="fg"><label for="f_space">Espace</label><select id="f_space" data-re>${SPACES().map(x=>`<option value="${x.id}" ${x.id===d.space?'selected':''}>${esc(x.name)}</option>`).join('')}</select></div>
+ <div class="fg"><label for="f_date">Date</label><input type="date" id="f_date" data-re value="${d.date}"></div></div>
+ ${times}${hint?`<p class="hint">${hint}</p>`:''}
+ ${nameF}
+ <label class="chk"><input type="checkbox" id="f_partner" data-re ${d.partner?'checked':''}> Association ou partenaire${s.card?' (carte facultative)':''}</label>
+ <div class="fg2">
+ ${s.card?`<div class="fg"><label for="f_card">N° de carte</label><input id="f_card" value="${esc(d.card)}" inputmode="numeric"></div>`:''}
+ <div class="fg"><label for="f_count">Personnes (max ${s.cap})</label><input type="number" id="f_count" min="1" max="${s.cap}" value="${d.count}"></div>
+ ${s.age?`<div class="fg"><label for="f_age">${s.ageLabel||"Tranche d'âge"}</label><select id="f_age">${opts(c.ages,d.age,'—')}</select></div>`:''}
+ ${s.loc?`<div class="fg"><label for="f_location">Lieu d'inscription</label><select id="f_location">${opts(c.locations,d.location,'—')}</select></div>`:''}
+ </div>
+ ${s.objet?`<div class="fg"><label for="f_objet">Objet</label><select id="f_objet" data-re>${opts(s.objet,d.objet,'—')}</select>${d.objet===ANIM?'<p class="hint"><span class="hl">Animation BIB</span> surlignée en jaune</p>':''}</div>`:''}
+ ${s.materials?`<div class="fg"><span class="lab">Matériel prêté</span><div class="row">${D.materials.map(m=>`<label class="chk" style="margin:2px 10px 2px 0"><input type="checkbox" data-mat value="${esc(m)}" ${d.materials.includes(m)?'checked':''}> ${esc(m)}</label>`).join('')}</div></div>`:''}
+ <div class="fg"><label for="f_agent">Agent</label><select id="f_agent">${opts(c.agents,d.agent,'—')}</select></div>
+ <label class="chk"><input type="checkbox" id="f_option" ${d.status==='option'?'checked':''}> Option à confirmer</label>
+ <label class="chk"><input type="checkbox" id="f_honored" ${d.honored?'checked':''}> Honorée (usager présent)</label>
+ <details class="more" ${d.notes||d.repeat!=='none'?'open':''}><summary>Plus d'options</summary>
+ ${!edit?`<div class="fg2"><div class="fg"><label for="f_repeat">Répéter</label><select id="f_repeat" data-re><option value="none">Non</option><option value="7" ${d.repeat==='7'?'selected':''}>Chaque semaine</option><option value="14" ${d.repeat==='14'?'selected':''}>Toutes les 2 semaines</option></select></div>
+ ${d.repeat!=='none'?`<div class="fg"><label for="f_until">Jusqu'au</label><input type="date" id="f_until" value="${d.until}"></div>`:''}</div>`:''}
+ <div class="fg"><label for="f_notes">Remarques</label><textarea id="f_notes" rows="2">${esc(d.notes)}</textarea></div>
+ </details>
+ <div id="ferr">${ui.flash||''}</div>
+ <div class="acts"><button class="btn pri" data-act="save">${edit?'Enregistrer':'Réserver'}</button><button class="btn ghost" data-act="close">Annuler</button></div>`;
+}
+function readForm(){
+ const d=ui.draft,g=(id,f)=>{const e=document.getElementById('f_'+id);if(e)f(e)};
+ g('space',e=>d.space=e.value);g('date',e=>{if(e.value)d.date=e.value});
+ g('start',e=>d.start=+e.value);g('dur',e=>d.end=d.start+ +e.value);g('end',e=>d.end=+e.value);
+ g('setup',e=>d.setup=+e.value);g('teardown',e=>d.teardown=+e.value);
+ g('partner',e=>d.partner=e.checked);g('nom',e=>d.nom=e.value);g('prenom',e=>d.prenom=e.value);
+ g('card',e=>d.card=e.value);g('age',e=>d.age=e.value);g('location',e=>d.location=e.value);g('count',e=>d.count=parseInt(e.value)||0);
+ g('objet',e=>d.objet=e.value);g('agent',e=>d.agent=e.value);g('notes',e=>d.notes=e.value);g('honored',e=>d.honored=e.checked);
+ g('option',e=>d.status=e.checked?'option':'confirmed');
+ g('repeat',e=>d.repeat=e.value);g('until',e=>{if(e.value)d.until=e.value});
+ if(document.querySelector('[data-mat]'))d.materials=[...document.querySelectorAll('[data-mat]:checked')].map(e=>e.value);
+}
+function errBox(list,title){return `<div class="err">${title?`<b>${esc(title)}</b>`:''}<ul>${list.map(x=>`<li>${esc(x)}</li>`).join('')}</ul></div>`}
+function saveDraft(){
+ readForm();normalize();
+ const d=ui.draft,r={...d};delete r.repeat;delete r.until;
+ r.nom=r.nom.trim();r.prenom=r.prenom.trim();r.card=r.card.trim();r.spaceName=sp(r.space).name;
+ const errs=validate(r);
+ if(errs.length){ui.flash=errBox(errs,'Réservation non enregistrée');renderDrawer();$('#ferr').scrollIntoView({block:'center'});return}
+ ui.flash=null;
+ if(d.id){const i=D.res.findIndex(x=>x.id===d.id);D.res[i]=r;ui.drawer={type:'detail',id:r.id};ui.draft=null;commit('Réservation modifiée');return}
+ if(d.repeat==='none'){r.id=D.seq++;r.created=Date.now();D.res.push(r);ui.drawer={type:'detail',id:r.id};ui.draft=null;commit('Réservation enregistrée');return}
+ const step=+d.repeat,recId='R'+D.seq++,made=[],skip=[];
+ for(let dt=d.date;dt<=d.until&&made.length+skip.length<120;dt=addD(dt,step)){
+  const x={...r,date:dt,recId,id:-1};const e=validate(x);
+  if(e.length){skip.push(`${longDate(dt)} : ${e[0]}`);continue}
+  x.id=D.seq++;x.created=Date.now();D.res.push(x);made.push(x);
+ }
+ ui.drawer={type:'detail',id:made[0].id};ui.draft=null;
+ ui.flash=`<div class="note">${made.length} date(s) réservée(s) dans la série.</div>`+(skip.length?errBox(skip,`${skip.length} date(s) ignorée(s)`):'');
+ commit(`Série de ${made.length} réservation(s) enregistrée`);
+}
+function detailHTML(){
+ const r=D.res.find(x=>x.id===ui.drawer.id);if(!r)return '<p>Réservation introuvable.</p>';
+ const s=sp(r.space),st=stateOf(r),serie=r.recId?D.res.filter(x=>x.recId===r.recId&&active(x)).length:0;
+ const flash=ui.flash||'';ui.flash=null;
+ return `<h3>${esc(who(r))}</h3>
+ <p class="sub">${esc(spName(r))} · ${longDate(r.date)} · ${hm(r.start)}–${hm(r.end)}</p>
+ <p style="margin:10px 0 0"><span class="state"><span class="dot ${st}"></span>${STATE_LABEL[st]}</span>${r.objet===ANIM?' <span class="hl">Animation BIB</span>':''}${r.recId?` <span class="pill">Série de ${serie}</span>`:''}</p>
+ ${flash}
+ ${active(r)?`<label class="honbox ${r.honored?'on':''}"><input type="checkbox" data-act="honor" ${r.honored?'checked':''}> Honorée (usager présent)</label>`:''}
+ <dl class="info">
+  ${r.partner?'<dt>Type</dt><dd>Association / partenaire</dd>':''}
+  ${r.setup||r.teardown?`<dt>Salle bloquée</dt><dd>${hm(r.start-r.setup)}–${hm(r.end+r.teardown)}</dd>`:''}
+  ${s.card?`<dt>Carte</dt><dd>${r.card?esc(r.card):r.hasCard?'oui (anonymisé)':'—'}</dd>`:''}
+  ${s.age?`<dt>Âge</dt><dd>${esc(r.age)||'—'}</dd>`:''}
+  ${s.loc?`<dt>Inscription</dt><dd>${esc(r.location)||'—'}</dd>`:''}
+  <dt>Personnes</dt><dd>${r.count}${s.gone?'':' / '+s.cap}</dd>
+  ${r.objet?`<dt>Objet</dt><dd>${esc(r.objet)}</dd>`:''}
+  ${r.materials&&r.materials.length?`<dt>Matériel</dt><dd>${esc(r.materials.join(', '))} · ${r.matReturned?'rendu':'<b style="color:#b45309">à rendre</b>'}</dd>`:''}
+  <dt>Agent</dt><dd>${esc(r.agent)}</dd>
+  ${r.notes?`<dt>Remarques</dt><dd>${esc(r.notes)}</dd>`:''}
+ </dl>
+ <div class="acts">
+  ${r.status==='option'?'<button class="btn yel" data-act="confirmOpt">Confirmer l\'option</button>':''}
+  ${active(r)&&r.materials&&r.materials.length?`<button class="btn" data-act="matRet">${r.matReturned?'Annuler le retour':'Matériel rendu'}</button>`:''}
+  ${active(r)?'<button class="btn" data-act="edit">Modifier</button><button class="btn ghost red" data-act="cancel">Annuler</button>':'<button class="btn" data-act="restore">Rétablir</button>'}
+  ${active(r)&&serie>1?'<button class="btn ghost red" data-act="cancelNext">Annuler la série à partir d\'ici</button>':''}
+ </div>`;
+}
+
+/* vue Semaine */
+function weekHTML(){
+ const m=monday(ui.date),days=[...Array(7)].map((_,i)=>addD(m,i)),T=today();
+ let h=`<div class="bar"><button class="btn ic" data-act="wPrev" aria-label="Semaine précédente">‹</button><h2>Semaine du ${pd(m).getDate()} ${MOIS[pd(m).getMonth()]}</h2><button class="btn ic" data-act="wNext" aria-label="Semaine suivante">›</button>${monday(T)!==m?'<button class="btn sm ghost" data-act="wNow">Cette semaine</button>':''}<span class="sp1"></span><button class="btn sm ghost" data-act="printWeek">Imprimer</button></div><div class="card wkw">
+ <table class="wk"><thead><tr><th style="width:120px;cursor:default"></th>${days.map(d=>{const r=openRange(d),x=specialOf(d);return `<th class="${r?'':'cl'} ${d===T?'td':''}" data-act="pickDay" data-d="${d}">${shortDate(d)}${r?'':' · fermé'}${x&&x.label?'<br>'+esc(x.label):''}</th>`}).join('')}</tr></thead><tbody>`;
+ for(const sh of SPACES()){
+  h+=`<tr><td class="lab">${esc(sh.name)}</td>`;
+  for(const d of days){const rs=resOn(sh.id,d);h+=`<td class="${openRange(d)?'':'cl'}">${rs.map(r=>`<div class="wi ${stateOf(r)}${r.objet===ANIM?' anim':''}" data-act="open" data-id="${r.id}" title="${esc(who(r))}">${hm(r.start)}–${hm(r.end)} ${esc(who(r))}</div>`).join('')}</td>`}
+  h+='</tr>';
+ }
+ h+=`<tr><td class="lab muted">Occupation</td>${days.map(d=>{const g=globalStats([d]);return `<td class="${openRange(d)?'':'cl'} muted">${g.avail?fmtP(pct(g.booked,g.avail)):'—'}</td>`}).join('')}</tr>`;
+ return h+'</tbody></table></div>';
+}
+
+/* Recherche */
+function searchHTML(){
+ return `<div class="bar"><input id="q" class="min" style="flex:1;min-width:220px;padding:7px 10px" placeholder="Nom, carte, structure, agent…" value="${esc(ui.q)}" aria-label="Rechercher">
+ <select id="qSpace" class="min" aria-label="Espace"><option value="">Tous les espaces</option>${SPACES().map(s=>`<option value="${s.id}" ${ui.qSpace===s.id?'selected':''}>${esc(s.name)}</option>`).join('')}</select>
+ <select id="qStatus" class="min" aria-label="Statut"><option value="">Tous les statuts</option>${Object.entries(STATE_LABEL).map(([k,v])=>`<option value="${k}" ${ui.qStatus===k?'selected':''}>${v}</option>`).join('')}<option value="future" ${ui.qStatus==='future'?'selected':''}>À venir</option><option value="mat" ${ui.qStatus==='mat'?'selected':''}>Matériel non rendu</option></select></div>
+ <div class="card tw" id="results"></div>`;
+}
+function renderResults(){
+ const q=norm(ui.q),T=today();
+ let list=D.res.filter(r=>(!ui.qSpace||r.space===ui.qSpace)&&(!ui.qStatus||(ui.qStatus==='future'?r.date>=T&&active(r):ui.qStatus==='mat'?active(r)&&r.materials&&r.materials.length&&!r.matReturned:stateOf(r)===ui.qStatus))&&(!q||norm([r.nom,r.prenom,r.card,r.agent,r.objet,r.notes,spName(r)].join(' ')).includes(q)));
+ list.sort((a,b)=>a.date===b.date?a.start-b.start:(a.date<b.date?1:-1));
+ const n=list.length;list=list.slice(0,300);
+ $('#results').innerHTML=`<p class="muted" style="margin-top:0">${n} résultat(s)${n>300?' (300 premiers affichés)':''}</p><table class="t"><thead><tr><th>Date</th><th>Horaire</th><th>Espace</th><th>Nom</th><th>Carte</th><th class="n">Pers.</th><th>Objet / matériel</th><th>Statut</th><th>Agent</th></tr></thead><tbody>${list.map(r=>`<tr class="click${r.objet===ANIM?' anim':''}" data-act="open" data-id="${r.id}"><td>${shortDate(r.date)}</td><td>${hm(r.start)}–${hm(r.end)}</td><td>${esc(spName(r))}</td><td>${esc(who(r))}</td><td>${esc(r.card)}</td><td class="n">${r.count}</td><td>${esc(r.objet||(r.materials||[]).join(', '))}</td><td><span class="dot ${stateOf(r)}"></span>${STATE_LABEL[stateOf(r)]}</td><td>${esc(r.agent)}</td></tr>`).join('')}</tbody></table>`;
+}
+
+/* Statistiques */
+function spaceStats(id,dates){
+ const s=sp(id);let avail=0,booked=0,hon=0,opt=0,out=0,n=0,people=0;
+ for(const d of dates){
+  const rng=openRange(d);let av=rng?rng.c-rng.o:0;
+  for(const r of resOn(id,d)){
+   const[a,b]=occ(r),tot=b-a,inH=rng?Math.max(0,Math.min(b,rng.c)-Math.max(a,rng.o)):0;
+   if(r.status==='option'){opt+=tot;continue}
+   n++;people+=r.count;
+   if(s.mode==='free'){booked+=tot;out+=tot-inH;av+=tot-inH;if(r.honored)hon+=tot}
+   else{booked+=inH;if(r.honored)hon+=inH}
+  }
+  avail+=av;
+ }
+ return {avail,booked,hon,opt,out,n,people};
+}
+function globalStats(dates){const g={avail:0,booked:0,hon:0,opt:0,out:0,n:0,people:0};SPACES().forEach(s=>{const x=spaceStats(s.id,dates);for(const k in g)g[k]+=x[k]});return g}
+function periodDates(){const d=ui.stDate;if(ui.stMode==='day')return [d];const m=monday(d);return [...Array(7)].map((_,i)=>addD(m,i))}
+function countBy(list,f){const o={};list.forEach(r=>{const k=f(r)||'Non renseigné';o[k]=o[k]||{n:0,p:0};o[k].n++;o[k].p+=r.count});return Object.entries(o).sort((a,b)=>b[1].n-a[1].n)}
+function statsHTML(){
+ const dates=periodDates(),g=globalStats(dates);
+ const list=D.res.filter(r=>dates.includes(r.date)&&active(r)&&r.status!=='option');
+ const wc=list.filter(hasCard),cardSp=list.filter(r=>sp(r.space).card),cardSpW=cardSp.filter(hasCard);
+ const label=ui.stMode==='day'?longDate(dates[0]):`Semaine du ${shortDate(dates[0])} au ${shortDate(dates[6])}`;
+ const h2=m=>m?(m/60).toFixed(1).replace('.',',')+' h':'—';
+ const rows=SPACES().map(sh=>{const x=spaceStats(sh.id,dates);return `<tr><td>${esc(sh.name)}</td><td class="n">${h2(x.avail)}</td><td class="n">${h2(x.booked)}</td><td class="n"><b>${x.avail?fmtP(pct(x.booked,x.avail)):'—'}</b></td><td class="n">${x.avail?fmtP(pct(x.hon,x.avail)):'—'}</td><td class="n">${h2(x.out)}</td><td class="n">${h2(x.opt)}</td><td class="n">${x.n}</td><td class="n">${x.people}</td></tr>`}).join('');
+ const brk=(title,arr)=>`<div><h3>${title}</h3><table class="t"><thead><tr><th></th><th class="n">Résas</th><th class="n">Pers.</th></tr></thead><tbody>${arr.length?arr.map(([k,v])=>`<tr${k===ANIM?' class="anim"':''}><td>${esc(k)}</td><td class="n">${v.n}</td><td class="n">${v.p}</td></tr>`).join(''):'<tr><td colspan="3" class="muted">Aucune donnée</td></tr>'}</tbody></table></div>`;
+ const perDay=ui.stMode==='week'?`<div class="card tw"><h3>Occupation globale par jour</h3><table class="t"><thead><tr>${dates.map(d=>`<th class="n">${shortDate(d)}</th>`).join('')}</tr></thead><tbody><tr>${dates.map(d=>{const x=globalStats([d]);return `<td class="n">${x.avail?fmtP(pct(x.booked,x.avail)):'fermé'}</td>`}).join('')}</tr></tbody></table></div>`:'';
+ const pp=(a,b)=>b?fmtP(pct(a,b)):'—',sum=l=>l.reduce((t,r)=>t+r.count,0);
+ return `<div class="bar"><div class="seg"><button data-act="stMode" data-m="day" class="${ui.stMode==='day'?'on':''}">Jour</button><button data-act="stMode" data-m="week" class="${ui.stMode==='week'?'on':''}">Semaine</button></div>
+ <button class="btn ic" data-act="stPrev" aria-label="Période précédente">‹</button><h2 style="min-width:0">${label}</h2><button class="btn ic" data-act="stNext" aria-label="Période suivante">›</button><input type="date" class="pick" id="stDate" value="${ui.stDate}" aria-label="Choisir une date">
+ <span class="sp1"></span><button class="btn sm ghost" data-act="csvStats">Exporter les stats</button><button class="btn sm ghost" data-act="csvRes">Exporter les réservations</button></div>
+ <div class="kpis">
+  <div class="kpi"><b>${pp(g.booked,g.avail)}</b><span>Occupation globale (réservé)</span></div>
+  <div class="kpi"><b>${pp(g.hon,g.avail)}</b><span>Occupation globale (honoré)</span></div>
+  <div class="kpi"><b>${pp(wc.length,list.length)}</b><span>Usagers BIB : ${wc.length} réservation${wc.length>1?'s':''} sur ${list.length} avec carte</span></div>
+ </div>
+ <div class="card tw"><h3>Occupation par espace</h3><table class="t"><thead><tr><th>Espace</th><th class="n">Disponible</th><th class="n">Réservé</th><th class="n">Taux réservé</th><th class="n">Taux honoré</th><th class="n">Hors ouverture</th><th class="n">En option</th><th class="n">Résas</th><th class="n">Pers.</th></tr></thead>
+ <tbody>${rows}<tr class="tot"><td>Global</td><td class="n">${h2(g.avail)}</td><td class="n">${h2(g.booked)}</td><td class="n">${pp(g.booked,g.avail)}</td><td class="n">${pp(g.hon,g.avail)}</td><td class="n">${h2(g.out)}</td><td class="n">${h2(g.opt)}</td><td class="n">${g.n}</td><td class="n">${g.people}</td></tr></tbody></table>
+ <p class="hint" style="margin-bottom:0">Disponible = heures d'ouverture + heures réservées hors ouverture (espaces à créneau libre). Installation et rangement comptés. Options et annulations exclues.</p></div>
+ ${perDay}
+ <details class="card"><summary>Usagers de la BIB</summary><div class="tw" style="margin-top:10px"><table class="t"><thead><tr><th></th><th class="n">Avec carte</th><th class="n">Sans carte</th><th class="n">Part avec carte</th></tr></thead><tbody>
+  <tr><td>Toutes les réservations</td><td class="n">${wc.length}</td><td class="n">${list.length-wc.length}</td><td class="n">${pp(wc.length,list.length)}</td></tr>
+  <tr><td>Espaces avec carte obligatoire</td><td class="n">${cardSpW.length}</td><td class="n">${cardSp.length-cardSpW.length}</td><td class="n">${pp(cardSpW.length,cardSp.length)}</td></tr>
+  <tr><td>Personnes couvertes par une carte (titulaire garant du groupe)</td><td class="n">${sum(wc)}</td><td class="n">${sum(list)-sum(wc)}</td><td class="n">${pp(sum(wc),sum(list))}</td></tr>
+ </tbody></table></div></details>
+ <details class="card"><summary>Répartitions (objet, âge, lieu d'inscription)</summary><div class="grid3">${brk('Par objet',countBy(list.filter(r=>r.objet),r=>r.objet))}${brk("Par tranche d'âge",countBy(list.filter(r=>sp(r.space).age),r=>r.age))}${brk("Par lieu d'inscription",countBy(list.filter(r=>sp(r.space).loc&&!r.partner),r=>r.location))}</div></details>`;
+}
+const fr=v=>String(v).replace('.',',');
+function csvStats(){
+ const dates=periodDates(),rows=[['Période',ui.stMode==='day'?dates[0]:`${dates[0]} au ${dates[6]}`],[],['Espace','Heures disponibles','Heures réservées','Taux réservé (%)','Taux honoré (%)','Heures hors ouverture','Heures en option','Réservations','Personnes']];
+ const line=(n,x)=>[n,fr((x.avail/60).toFixed(2)),fr((x.booked/60).toFixed(2)),fr(pct(x.booked,x.avail)),fr(pct(x.hon,x.avail)),fr((x.out/60).toFixed(2)),fr((x.opt/60).toFixed(2)),x.n,x.people];
+ SPACES().forEach(s=>rows.push(line(s.name,spaceStats(s.id,dates))));rows.push(line('Global',globalStats(dates)));
+ if(ui.stMode==='week'){rows.push([],['Jour','Taux global réservé (%)']);dates.forEach(d=>{const x=globalStats([d]);rows.push([d,fr(pct(x.booked,x.avail))])})}
+ const list=D.res.filter(r=>dates.includes(r.date)&&active(r)&&r.status!=='option'),wc=list.filter(hasCard).length;
+ rows.push([],['Réservations avec carte',wc],['Réservations sans carte',list.length-wc],['Part avec carte (%)',fr(pct(wc,list.length))]);
+ BIB.csv(`espaces-stats-${ui.stMode}-${dates[0]}.csv`,rows);
+}
+function csvRes(all){
+ const dates=all?null:periodDates();
+ const list=D.res.filter(r=>!dates||dates.includes(r.date)).sort((a,b)=>a.date===b.date?a.start-b.start:a.date<b.date?-1:1);
+ BIB.csv(all?'espaces-reservations-toutes.csv':`espaces-reservations-${dates[0]}.csv`,[['Date','Début','Fin','Installation (min)','Rangement (min)','Espace','Association/partenaire','Nom','Prénom / référent','N° carte','Carte BIB','Tranche d\'âge','Lieu d\'inscription','Personnes','Objet','Matériel','Matériel rendu','Agent','Statut','Honorée','Série','Remarques'],
+  ...list.map(r=>[r.date,m2t(r.start),m2t(r.end),r.setup||0,r.teardown||0,spName(r),r.partner?'oui':'non',r.nom,r.prenom,r.card,hasCard(r)?'oui':'non',r.age,r.location,r.count,r.objet,(r.materials||[]).join(', '),r.materials&&r.materials.length?(r.matReturned?'oui':'non'):'',r.agent,STATE_LABEL[stateOf(r)],r.honored?'oui':'non',r.recId||'',r.notes])]);
+}
+
+/* Paramètres du module (protégés) */
+let editorRef=null;
+function renderSettings(){
+ const m=$('#main'),t=ui.setTab;
+ m.innerHTML=`<div class="subnav"><div class="seg">${[['plan','Plan des espaces'],['frise','Frise et bandeau'],['data','Données du module']].map(([k,l])=>`<button data-act="setTab" data-t="${k}" class="${t===k?'on':''}">${l}</button>`).join('')}</div><span class="sp1"></span><a class="btn sm ghost" href="index.html#reglages">Réglages communs (horaires, listes, code…)</a></div><div id="setBody"></div>`;
+ const b=$('#setBody');
+ if(t==='plan'){
+  editorRef=BIB.Plan.editor(b,{
+   plan:()=>D.plan,
+   newSpace:()=>({model:'salon',cap:10}),
+   fields:s=>`<div class="fg"><label>Places (jauge)</label><input type="number" data-f="cap" data-n min="1" max="999" value="${s.cap||1}"></div>
+    <div class="fg"><label>Type de réservation</label><select data-f="model">${Object.entries(MODELS).map(([k,v])=>`<option value="${k}" ${s.model===k?'selected':''}>${esc(v.label)}</option>`).join('')}</select></div>`,
+   canDelete:async s=>{
+    if(s.kind!=='space')return true;
+    const fut=D.res.filter(r=>r.space===s.id&&active(r)&&r.date>=today()).length;
+    return ask(`Supprimer « ${s.name} » ?`,fut?`<b>${fut} réservation(s) à venir</b> concernent cet espace. Elles resteront dans l'historique mais ne seront plus visibles sur le plan.`:'Les réservations passées restent dans l\'historique et les statistiques.',{ok:'Supprimer',danger:true});
+   },
+   validate:P=>P.shapes.filter(s=>s.kind==='space'&&!String(s.name).trim()).length?['Chaque espace doit avoir un nom.']:[],
+   defaults:()=>DEF_PLAN,
+   onSave:P=>{P.shapes.forEach(s=>{if(s.kind==='space')s.cap=Math.max(1,+s.cap||1)});D.plan=P;persist();BIB.ticker(tickerItems())}
+  });
+  return;
+ }
+ editorRef=null;
+ if(t==='frise'){
+  b.innerHTML=`<div class="set"><div class="card"><h3>Frise de la journée</h3>
+   <div class="fg2"><div class="fg"><label>Début</label><input type="time" data-k="gridStart" value="${m2t(D.gridStart)}" step="1800"></div><div class="fg"><label>Fin</label><input type="time" data-k="gridEnd" value="${m2t(D.gridEnd)}" step="1800"></div></div>
+   <p class="hint">Plage horaire affichée dans la vue Jour, y compris hors ouverture pour les salles à créneau libre.</p></div>
+   <div class="card"><h3>Bandeau défilant</h3><label class="chk"><input type="checkbox" data-k="tickerAuto" ${D.tickerAuto?'checked':''}> Ajouter les infos du jour de ce module (salles, ateliers, animations BIB, options, fermetures à venir)</label>
+   <p class="hint">Les messages personnalisés et la vitesse se règlent dans les réglages communs.</p></div>
+   <div class="card"><h3>Matériel prêté</h3><div class="fg"><label>Une valeur par ligne</label><textarea data-k="materials" data-lines rows="4">${esc(D.materials.join('\n'))}</textarea></div></div></div>`;
+  return;
+ }
+ b.innerHTML=`<div class="set"><div class="card"><h3>Sauvegarde du module</h3>
+  <p class="muted" style="margin-top:0">${D.res.length} réservation(s) enregistrée(s) sur ce poste. Dernière modification : ${new Date(D.updated).toLocaleString('fr-FR')}.</p>
+  <div class="row"><button class="btn sm pri" data-act="exportMod">Sauvegarder ce module</button><button class="btn sm" data-act="importMod">Restaurer ce module</button><button class="btn sm" data-act="csvAll">Exporter toutes les réservations (CSV)</button></div>
+  <p class="hint">Pour tout sauvegarder d'un coup (tous les modules et les réglages), utilisez la sauvegarde complète de l'accueil.</p></div>
+  <div class="card"><h3>Données personnelles</h3><p class="muted" style="margin-top:0">Réglage actuel : anonymisation ${common().retention.auto?`automatique après ${common().retention.months} mois`:'manuelle'}.</p>
+  <div class="row"><button class="btn sm" data-act="anonNow">Anonymiser maintenant</button></div></div>
+  <div class="card"><h3>Remise à zéro</h3><div class="row"><button class="btn sm ghost" data-act="demo">Charger des données d'exemple</button><button class="btn sm ghost red" data-act="resetMod">Effacer les réservations du module</button></div>
+  <p class="hint">Les données d'exemple remplacent toutes les réservations du module. À utiliser seulement pour une démonstration.</p></div></div>`;
+}
+
+/* impression */
+function printDay(){
+ const d=ui.date;let b='';
+ for(const sh of SPACES()){const rs=resOn(sh.id,d);if(!rs.length)continue;
+  b+=`<h3>${esc(sh.name)}</h3><table><tr><th>Horaire</th><th>Nom</th><th>Pers.</th><th>Objet / matériel</th><th>Carte</th><th>Agent</th><th>Statut</th><th>Présent</th></tr>${rs.map(r=>`<tr class="${r.objet===ANIM?'anim':''}"><td>${hm(r.start)}–${hm(r.end)}${r.setup||r.teardown?`<br>(salle ${hm(r.start-r.setup)}–${hm(r.end+r.teardown)})`:''}</td><td>${esc(who(r))}</td><td>${r.count}</td><td>${r.objet===ANIM?'★ ':''}${esc(r.objet||r.materials.join(', '))}</td><td>${esc(r.card)}</td><td>${esc(r.agent)}</td><td>${STATE_LABEL[stateOf(r)]}</td><td>${r.honored?'✓':'☐'}</td></tr>`).join('')}</table>`}
+ BIB.printHTML(`Planning du ${longDate(d)}`,b||'<p>Aucune réservation.</p>');
+}
+
+/* ---------- événements ---------- */
+async function goTab(id){
+ if(id===ui.view)return;
+ if(ui.view==='settings'&&editorRef&&editorRef.isDirty()&&!await ask('Quitter sans enregistrer ?','Les modifications du plan seront perdues.',{ok:'Quitter',danger:true}))return;
+ if(id==='settings'&&!await BIB.unlock())return;
+ ui.view=id;if(id==='stats'&&!ui.stDate)ui.stDate=ui.date;closeDrawer();render();
+}
+document.addEventListener('bib:lock',()=>{if(ui.view==='settings'){ui.view='day';render()}});
+document.addEventListener('click',async e=>{
+ const tb=e.target.closest('.hdr nav button');if(tb){goTab(tb.dataset.tab);return}
+ if(e.target.id==='ov'){closeDrawer();return}
+ const t=e.target.closest('[data-act]');if(!t)return;
+ const a=t.dataset.act,id=+t.dataset.id;
+ const r=ui.drawer&&ui.drawer.type==='detail'?D.res.find(x=>x.id===ui.drawer.id):null;
+ switch(a){
+  case 'pickDay':setDate(t.dataset.d);ui.view='day';render();break;
+  case 'goToday':setDate(today());render();break;
+  case 'dPrev':setDate(addD(ui.date,-1));render();break;
+  case 'dNext':setDate(addD(ui.date,1));render();break;
+  case 'plan':{if(t.dataset.id){openDetail(+t.dataset.id);break}const s=sp(t.dataset.s),rng=openRange(ui.date);
+   if(s.mode!=='free'&&(!rng||ui.time<rng.o||ui.time>=rng.c)){toast("Hors des horaires d'ouverture pour cet espace",true);break}
+   openForm(blank(s.id,ui.date,ui.time));break}
+  case 'cell':{const s=sp(t.dataset.s),m=+t.dataset.m,rng=openRange(ui.date);
+   if(s.mode!=='free'&&(!rng||m<rng.o||m>=rng.c)){toast("Hors des horaires d'ouverture pour cet espace",true);break}
+   ui.time=m;render();openForm(blank(s.id,ui.date,m));break}
+  case 'open':openDetail(id);break;
+  case 'close':closeDrawer();break;
+  case 'save':saveDraft();break;
+  case 'honor':if(r){r.honored=t.checked;commit(r.honored?'Réservation honorée':'Présence annulée')}break;
+  case 'confirmOpt':if(r){r.status='confirmed';commit('Option confirmée')}break;
+  case 'matRet':if(r){r.matReturned=!r.matReturned;commit(r.matReturned?'Matériel rendu':'Retour annulé')}break;
+  case 'edit':if(r){openForm({...clone(r),repeat:'none',until:r.date})}break;
+  case 'cancel':if(r&&await ask('Annuler cette réservation ?',`${esc(who(r))} · ${longDate(r.date)}, ${hm(r.start)}–${hm(r.end)}. Elle restera dans l'historique.`,{ok:'Annuler la réservation',cancel:'Garder',danger:true})){r.status='cancelled';r.cancelledAt=Date.now();commit('Réservation annulée')}break;
+  case 'cancelNext':if(r){const L=D.res.filter(x=>x.recId===r.recId&&x.date>=r.date&&active(x));if(await ask('Annuler la série ?',`${L.length} réservation(s), à partir du ${longDate(r.date)}.`,{ok:'Annuler la série',cancel:'Garder',danger:true})){L.forEach(x=>{x.status='cancelled';x.cancelledAt=Date.now()});commit(`${L.length} réservation(s) annulée(s)`)}}break;
+  case 'restore':if(r){const e2=validate({...r,status:'confirmed'});if(e2.length){toast(e2[0],true);break}r.status='confirmed';commit('Réservation rétablie')}break;
+  case 'printDay':printDay();break;
+  case 'wPrev':setDate(addD(monday(ui.date),-7));render();break;
+  case 'wNext':setDate(addD(monday(ui.date),7));render();break;
+  case 'wNow':setDate(today());render();break;
+  case 'printWeek':{const tb2=document.querySelector('table.wk').outerHTML;BIB.printHTML(document.querySelector('.bar h2').textContent,tb2);break}
+  case 'stMode':ui.stMode=t.dataset.m;render();break;
+  case 'stPrev':case 'stNext':ui.stDate=addD(ui.stDate,(a==='stPrev'?-1:1)*(ui.stMode==='day'?1:7));render();break;
+  case 'csvStats':csvStats();toast('Export des statistiques téléchargé');break;
+  case 'csvRes':csvRes(false);toast('Export des réservations téléchargé');break;
+  case 'csvAll':csvRes(true);toast('Export téléchargé');break;
+  case 'setTab':if(editorRef&&editorRef.isDirty()&&!await ask('Quitter sans enregistrer ?','Les modifications du plan seront perdues.',{ok:'Quitter',danger:true}))break;ui.setTab=t.dataset.t;render();break;
+  case 'exportMod':BIB.download(`sauvegarde-espaces-${today()}.json`,JSON.stringify({app:'bib-module',module:KEY,date:new Date().toISOString(),data:D},null,1),'application/json');toast('Sauvegarde du module téléchargée');break;
+  case 'importMod':{const f=await BIB.pickFile();if(!f)break;let j;try{j=JSON.parse(f.text)}catch(_){toast('Fichier invalide',true);break}
+   const data=j&&j.module===KEY?j.data:(j&&j.keys&&j.keys[KEY])?j.keys[KEY]:(j&&Array.isArray(j.res)?j:null);
+   if(!data||!Array.isArray(data.res)){toast("Ce fichier ne contient pas de réservations d'espaces",true);break}
+   if(await ask('Restaurer ce module ?',`${data.res.length} réservation(s). Les réservations actuelles du module seront remplacées.`,{ok:'Restaurer',danger:true})){D=Object.assign(DEF_DATA(),data);closeDrawer();commit('Module restauré')}break}
+  case 'anonNow':if(await ask('Anonymiser maintenant ?',`Réservations de plus de ${common().retention.months} mois. C'est définitif.`,{ok:'Anonymiser',danger:true}))anonymize(common().retention.months);break;
+  case 'demo':if(await ask("Charger les données d'exemple ?",'Toutes les réservations du module seront remplacées par des réservations fictives, et le plan reviendra au plan d\'origine.',{ok:'Charger',danger:true})){D.res=[];D.seq=1;D.plan=clone(DEF_PLAN);seed();closeDrawer();commit("Données d'exemple chargées")}break;
+  case 'resetMod':if(await ask('Effacer toutes les réservations ?','Le plan et les réglages du module sont conservés. Pensez à sauvegarder avant.',{ok:'Effacer',danger:true})){D.res=[];D.seq=1;closeDrawer();commit('Réservations effacées')}break;
+ }
+});
+document.addEventListener('change',e=>{
+ const el=e.target;
+ if(el.id==='timeSel'){ui.time=+el.value;render();return}
+ if(el.id==='dayPick'){if(el.value){setDate(el.value);render()}return}
+ if(el.id==='stDate'){if(el.value){ui.stDate=el.value;render()}return}
+ if(el.id==='qSpace'||el.id==='qStatus'){ui[el.id]=el.value;renderResults();return}
+ if(el.dataset.k){const k=el.dataset.k;
+  if(el.type==='checkbox')D[k]=el.checked;
+  else if(el.dataset.lines!==undefined)D[k]=el.value.split('\n').map(s=>s.trim()).filter(Boolean);
+  else if(el.type==='time'){const v=Math.round(t2m(el.value)/30)*30;if(k==='gridStart'&&v<D.gridEnd)D.gridStart=v;else if(k==='gridEnd'&&v>D.gridStart)D.gridEnd=v;else{toast('Plage horaire invalide',true);render();return}}
+  BIB.resetTicker();commit('Enregistré');return}
+ if(el.hasAttribute('data-re')&&ui.drawer&&ui.drawer.type==='form'){readForm();normalize();ui.flash=null;renderDrawer();const f=document.getElementById(el.id);if(f)f.focus();return}
+});
+document.addEventListener('input',e=>{if(e.target.id==='q'){ui.q=e.target.value;renderResults()}});
+document.addEventListener('keydown',e=>{if(e.key==='Escape'&&ui.drawer&&!document.querySelector('.mdl-ov'))closeDrawer()});
+window.addEventListener('beforeunload',e=>{if(editorRef&&editorRef.isDirty()){e.preventDefault();e.returnValue=''}});
+BIB.onExternalChange(k=>{if(k===KEY||k==='bib-commun'){load();if(ui.view!=='settings')render();toast('Planning mis à jour')}});
+
+/* ---------- démarrage ---------- */
+BIB.header({module:'Réservation des espaces',tabs:TABS,active:'day'});
+load();
+if(common().retention.auto)anonymize(common().retention.months,true);
+setDate(today());ui.stDate=ui.date;
+render();
+setInterval(()=>{if(ui.view==='day'&&ui.date===today()&&!ui.drawer){const m=Math.floor(nowMin()/30)*30;if(m!==ui.time&&m>=D.gridStart&&m<D.gridEnd){ui.time=m;render()}}BIB.ticker(tickerItems())},60000);
+</script>
+</body>
+</html>

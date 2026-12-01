@@ -1,0 +1,158 @@
+{
+  "version": 1,
+  "updated": "2026-12-01",
+  "categories": [
+    {
+      "id": "lecture",
+      "name": "Lecture publique",
+      "color": "#2F6FDE"
+    },
+    {
+      "id": "profession",
+      "name": "Profession",
+      "color": "#7A5AF8"
+    },
+    {
+      "id": "culture",
+      "name": "Culture et territoire",
+      "color": "#12A594"
+    },
+    {
+      "id": "bib",
+      "name": "Temps forts B!B",
+      "color": "#FFD000"
+    }
+  ],
+  "events": [
+    {
+      "id": "e1",
+      "title": "Nuits de la lecture",
+      "start": "2027-01-20",
+      "end": "2027-01-24",
+      "cat": "lecture",
+      "desc": "11e édition, thème « L'enfance ». Organisées par le Centre national du livre.",
+      "link": "https://www.nuitsdelalecture.fr",
+      "tbc": false
+    },
+    {
+      "id": "e2",
+      "title": "Printemps des Poètes",
+      "start": "2027-03-08",
+      "end": "2027-03-31",
+      "cat": "lecture",
+      "desc": "29e édition, thème « La poésie : zones d'action ».",
+      "link": "https://www.printempsdespoetes.com",
+      "tbc": false
+    },
+    {
+      "id": "e3",
+      "title": "Quart d'heure de lecture national",
+      "start": "2027-03-09",
+      "end": "",
+      "cat": "lecture",
+      "desc": "Deuxième mardi de mars, organisé par le Centre national du livre.",
+      "link": "",
+      "tbc": false
+    },
+    {
+      "id": "e4",
+      "title": "Semaine de la langue française et de la francophonie",
+      "start": "2027-03-20",
+      "end": "",
+      "cat": "lecture",
+      "desc": "Avec « Dis-moi dix mots ». Autour du 20 mars : dates 2027 pas encore fixées.",
+      "link": "",
+      "tbc": true
+    },
+    {
+      "id": "e5",
+      "title": "Festival du livre de Paris",
+      "start": "2027-04-16",
+      "end": "2027-04-18",
+      "cat": "profession",
+      "desc": "Grand Palais, Paris.",
+      "link": "",
+      "tbc": false
+    },
+    {
+      "id": "e6",
+      "title": "Journée mondiale du livre et du droit d'auteur",
+      "start": "2027-04-23",
+      "end": "",
+      "cat": "lecture",
+      "desc": "Journée internationale de l'UNESCO, chaque 23 avril.",
+      "link": "",
+      "tbc": false
+    },
+    {
+      "id": "e7",
+      "title": "Nuit européenne des musées",
+      "start": "2027-05-22",
+      "end": "",
+      "cat": "culture",
+      "desc": "23e édition.",
+      "link": "",
+      "tbc": false
+    },
+    {
+      "id": "e8",
+      "title": "Période de révisions (bac et brevet)",
+      "start": "2027-05-31",
+      "end": "2027-06-14",
+      "cat": "bib",
+      "desc": "Places d'étude réservables : module Places de révision.",
+      "link": "",
+      "tbc": false
+    },
+    {
+      "id": "e9",
+      "title": "Congrès de l'ABF",
+      "start": "2027-06-16",
+      "end": "2027-06-18",
+      "cat": "profession",
+      "desc": "Habituellement mi-juin. Dates 2027 à vérifier sur abf.asso.fr (2026 : 17-19 juin, Rennes).",
+      "link": "https://www.abf.asso.fr",
+      "tbc": true
+    },
+    {
+      "id": "e10",
+      "title": "Partir en Livre",
+      "start": "2027-06-16",
+      "end": "2027-07-18",
+      "cat": "lecture",
+      "desc": "Festival du livre jeunesse du Centre national du livre, de mi-juin à mi-juillet. Dates 2027 pas encore publiées (2026 : 17 juin – 19 juillet).",
+      "link": "https://www.partir-en-livre.fr",
+      "tbc": true
+    },
+    {
+      "id": "e11",
+      "title": "Fête de la musique",
+      "start": "2027-06-21",
+      "end": "",
+      "cat": "culture",
+      "desc": "Chaque 21 juin.",
+      "link": "",
+      "tbc": false
+    },
+    {
+      "id": "e12",
+      "title": "Journées européennes du patrimoine",
+      "start": "2027-09-18",
+      "end": "2027-09-19",
+      "cat": "culture",
+      "desc": "Troisième week-end de septembre : dates 2027 à confirmer.",
+      "link": "",
+      "tbc": true
+    },
+    {
+      "id": "e13",
+      "title": "Mois du film documentaire",
+      "start": "2027-11-01",
+      "end": "2027-11-30",
+      "cat": "culture",
+      "desc": "Tout le mois de novembre.",
+      "link": "",
+      "tbc": false
+    }
+  ]
+}

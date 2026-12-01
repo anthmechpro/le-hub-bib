@@ -1,0 +1,668 @@
+<!DOCTYPE html>
+<html lang="fr">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="robots" content="noindex,nofollow">
+<title>Places de révision</title>
+<link rel="icon" href="assets/favicon.svg" type="image/svg+xml">
+<link rel="stylesheet" href="assets/bib.css">
+<style>
+.hclock{color:#b9bdc4;font-size:13px;white-space:nowrap}
+.hclock .sim{background:var(--brand);color:var(--ink);padding:1px 7px;border-radius:4px;font-weight:700;font-size:10px;margin-left:8px;text-transform:uppercase;letter-spacing:.05em}
+.layout{display:grid;grid-template-columns:290px 1fr;gap:14px;align-items:start}
+/* calendrier de la période */
+.pcal{display:grid;grid-template-columns:repeat(7,1fr);gap:3px}
+.pcal .dow{font-size:11px;color:var(--mute);text-align:center;padding-bottom:3px}
+.pcal .day{border:0;border-radius:7px;padding:5px 2px 4px;cursor:pointer;background:transparent;text-align:center}
+.pcal .day:hover{background:var(--line2)}
+.pcal .day.empty{visibility:hidden}
+.pcal .day.closed{color:#c2c2c2}
+.pcal .day.sel{background:var(--ink);color:#fff}
+.pcal .day.sel .m{color:#bdbdbd}
+.pcal .day.today .n{box-shadow:inset 0 -2px 0 var(--brand)}
+.pcal .n{font-weight:500;display:inline-block;line-height:1.3}
+.pcal .m{font-size:10px;color:var(--mute)}
+.pbar{height:2px;background:#ededed;border-radius:1px;margin:3px 6px 0;overflow:hidden}
+.pbar>i{display:block;height:100%;background:var(--res)}
+.bk{display:flex;align-items:center;gap:8px;font-size:13px;color:var(--soft);margin-bottom:10px}
+.bk i{width:7px;height:7px;border-radius:50%;background:var(--ok)}
+.bk i.warn{background:var(--res)}
+/* panorama */
+.pano{width:100%;height:auto;display:block}
+.pano .sp-b{fill:#fff;stroke:#dcdbd5;stroke-width:1.2}
+.pano .tbl{fill:#fbfbf8;stroke:#dcdbd5;stroke-width:1.2}
+.pano .nm{font-size:13px;font-weight:600;fill:var(--ink)}
+.pano .fr{font-size:11.5px;fill:var(--mute)}
+.pano .fl{font-size:11px;font-weight:600;fill:var(--mute);letter-spacing:1.2px}
+.pano .decor rect{fill:#f4f3ef;stroke:#e3e1da}
+.pano .decor text{font-size:12px;fill:var(--mute)}
+.seat{cursor:pointer}
+.seat circle{fill:#fff;stroke:#c4c7cc;stroke-width:1.2}
+.seat text{font-size:10px;fill:var(--soft);pointer-events:none}
+.seat:hover circle{stroke:var(--ink);stroke-width:2}
+.seat.res circle{fill:var(--res);stroke:var(--res)}
+.seat.occ circle{fill:var(--hon);stroke:var(--hon)}
+.seat.res text,.seat.occ text{fill:#fff;font-weight:600}
+.seat.masked{opacity:.1;pointer-events:none}
+.dotl{display:inline-block;width:11px;height:11px;border-radius:50%;border:1.2px solid #c4c7cc;background:#fff}
+.dotl.res{background:var(--res);border-color:var(--res)}.dotl.occ{background:var(--hon);border-color:var(--hon)}
+/* tiroir */
+.person{border:1px solid var(--line);border-radius:10px;padding:12px 14px;margin:12px 0}
+.person .ph{display:flex;justify-content:space-between;align-items:center}
+.badge{display:inline-block;padding:2px 8px;border-radius:4px;font-size:11px;font-weight:500;white-space:nowrap}
+.b-reserved{background:#fdf2dc;color:#8a5300}.b-arrived{background:#fbe4e5;color:#a1262b}.b-noshow{background:#f0f0f0;color:#5b616b}.b-cancelled{background:#f5f5f5;color:#a0a0a0;text-decoration:line-through}
+.resitem{border:1px solid var(--line);border-radius:10px;padding:12px 14px;margin-bottom:10px}
+.resitem.cur{border-color:var(--ink)}
+.resitem .acts{margin-top:10px}
+.errl{white-space:pre-line}
+/* stats */
+.heat{border-collapse:separate;border-spacing:2px}
+.heat td,.heat th{padding:0 2px;text-align:center;font-size:10px;height:22px;min-width:28px;border-radius:3px}
+.heat th{font-weight:400;color:var(--mute)}
+.heat td.cl{background:#f5f5f2}
+.legal p,.legal li{line-height:1.6;max-width:820px}
+.legal h3{margin-top:18px}
+@media(max-width:980px){.layout{grid-template-columns:1fr}}
+@media print{.space-block{break-inside:avoid}}
+</style>
+</head>
+<body>
+<main id="main"></main>
+<div class="ov" id="ov"></div>
+<aside class="drawer" id="drawer" aria-label="Réservation"></aside>
+<script src="assets/core.js"></script>
+<script src="assets/plan.js"></script>
+<script>
+'use strict';
+const {$,pad,esc,toast,ask,dialog,clone,common,specialOf}=BIB;
+const KEY='bib-revisions';
+const APP_VERSION='2.0';
+const DOW_FR=BIB.JOURS,MONTHS=BIB.MOIS;
+const STATUS={reserved:'Réservé',arrived:'Présent',noshow:'Absent (libéré)',cancelled:'Annulé'};
+const FORMS={room:'Salle',carrel:'Carrel',table:'Table carrée',tablev:'Table en longueur',tremie:'Trémie (bande en U)'};
+
+/* ---------- plan d'origine ---------- */
+function defaultPlan(){
+ const E='1er étage',S=(id,name,prefix,cap,floor,form,x,y,w,h)=>({id,kind:'space',name,prefix,cap,floor,form,x,y,w,h});
+ return {height:1320,shapes:[
+  {id:'Lrdc',kind:'label',name:'Rez-de-chaussée',x:20,y:4,w:200,h:22},
+  S('PAT','Salle patrimoine','PAT',10,'Rez-de-chaussée','room',20,30,210,117),
+  {id:'Let',kind:'label',name:'1er étage',x:20,y:172,w:200,h:22},
+  S('A1','Atelier 1','A1',12,E,'room',20,220,237,117),
+  S('T6','Table 6','T6',4,E,'tablev',300,285,49,157),
+  S('T5','Table 5','T5',4,E,'tablev',380,230,49,157),
+  S('T4','Table 4','T4',4,E,'tablev',455,320,49,157),
+  S('T3','Table 3','T3',4,E,'tablev',560,265,49,157),
+  S('A2','Atelier 2','A2',12,E,'room',660,220,237,117),
+  S('TR','Trémie','Tr',40,E,'tremie',220,520,480,500),
+  S('T1','Table 1','T1',4,E,'table',745,790,85,85),
+  S('T2','Table 2','T2',4,E,'table',855,790,85,85),
+  S('T8','Table 8','T8',4,E,'table',20,1070,85,85),
+  S('T7','Table 7','T7',4,E,'table',130,1070,85,85),
+  S('C4','Carrel 4','C4',8,E,'carrel',20,1190,165,117),
+  S('C3','Carrel 3','C3',8,E,'carrel',200,1190,165,117),
+  S('C2','Carrel 2','C2',8,E,'carrel',440,1190,165,117),
+  S('C1','Carrel 1','C1',12,E,'carrel',620,1190,237,117)]};
+}
+function defaultConfig(){
+ const h=(o,c)=>({o,c,closed:false});
+ return {start:'2027-05-31',end:'2027-06-14',
+  hours:{0:h(840,1140),1:h(840,1140),2:h(540,1140),3:h(540,1140),4:h(540,1140),5:h(540,1140),6:h(540,1140)},
+  maxMin:180,lateMin:20,simNow:'',plan:defaultPlan(),
+  author:'Anthony Mechname',org:'Ville de Dunkerque – Direction de la Culture, réseau des bibliothèques Balises',contactEmail:''};
+}
+let DB=null;
+function load(){
+ DB=BIB.read(KEY);
+ if(!DB||!DB.config||!Array.isArray(DB.reservations)){DB={config:defaultConfig(),reservations:[]};save()}
+ const d=defaultConfig();for(const k in d)if(!(k in DB.config))DB.config[k]=d[k];
+ if(!DB.config.plan||!Array.isArray(DB.config.plan.shapes))DB.config.plan=defaultPlan();
+}
+function save(){DB.updated=Date.now();BIB.write(KEY,DB)}
+
+/* ---------- utilitaires ---------- */
+const fmtMin=m=>pad(Math.floor(m/60))+':'+pad(m%60);
+const parseHM=s=>{const[a,b]=String(s).split(':').map(Number);return a*60+(b||0)};
+const fmtDur=m=>{const h=Math.floor(m/60),r=m%60;return h?(r?`${h} h ${pad(r)}`:`${h} h`):`${r} min`};
+const cap1=t=>t.charAt(0).toUpperCase()+t.slice(1);
+const pct=x=>isFinite(x)?(x*100).toFixed(1).replace('.',',')+' %':'—';
+const d2k=BIB.iso,k2d=BIB.pd;
+function fmtDate(k,long){const d=k2d(k);return long?`${DOW_FR[d.getDay()]} ${d.getDate()} ${MONTHS[d.getMonth()]} ${d.getFullYear()}`:`${pad(d.getDate())}/${pad(d.getMonth()+1)}`}
+function periodDays(){const out=[];const d=k2d(DB.config.start),e=k2d(DB.config.end);let g=0;while(d<=e&&g++<400){out.push(d2k(d));d.setDate(d.getDate()+1)}return out}
+function hoursOf(k){const x=specialOf(k);if(x&&x.closed)return null;const h=DB.config.hours[k2d(k).getDay()];return(!h||h.closed||h.c<=h.o)?null:h}
+function now(){if(DB.config.simNow){const d=new Date(DB.config.simNow);if(!isNaN(d))return d}return new Date()}
+function weekKey(k){const d=k2d(k);d.setDate(d.getDate()-(d.getDay()+6)%7);return d2k(d)}
+const uid=()=>Math.random().toString(36).slice(2,9)+Date.now().toString(36).slice(-4);
+const norm=s=>String(s||'').normalize('NFD').replace(/[̀-ͯ]/g,'').toLowerCase().trim();
+function personKey(u){if(u.pk)return u.pk;if(u.carte&&u.carte.trim())return'c:'+norm(u.carte).replace(/\s/g,'');return'n:'+norm(u.nom)+'|'+norm(u.prenom)}
+function hasCard(r){return r.user.anon?!!r.user.hasCard:!!(r.user.carte&&r.user.carte.trim())}
+function userName(r){return r.user.anon?'(anonymisé)':`${r.user.prenom} ${r.user.nom}`}
+const spaces=()=>DB.config.plan.shapes.filter(s=>s.kind==='space').map(s=>({id:s.id,name:s.name,prefix:s.prefix,count:+s.cap||1,floor:s.floor||'',form:s.form||'room',shape:s}));
+const spaceById=id=>spaces().find(s=>s.id===id);
+function seatLabels(sp){const a=[];for(let i=1;i<=sp.count;i++)a.push(sp.prefix+' '+pad(i));return a}
+const totalSeats=()=>spaces().reduce((a,s)=>a+s.count,0);
+const ACTIVE=r=>r.status==='reserved'||r.status==='arrived';
+const overlap=(a1,a2,b1,b2)=>a1<b2&&b1<a2;
+function seatState(date,seat,s,e,ignoreId){
+ let st='free';
+ for(const r of DB.reservations){
+  if(r.date!==date||r.seat!==seat||!ACTIVE(r)||r.id===ignoreId)continue;
+  if(!overlap(s,e,r.start,r.end))continue;
+  if(r.status==='arrived')return'occ';st='res';
+ }
+ return st;
+}
+function validContact(c){c=String(c||'').trim();return /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(c)||c.replace(/\D/g,'').length>=10}
+const info=(title,text)=>dialog({title,text:esc(text).replace(/\n/g,'<br>'),ok:'OK',cancel:null});
+
+function autoRelease(){
+ const n=now();let ch=0;
+ for(const r of DB.reservations){if(r.status!=='reserved')continue;const d=k2d(r.date);d.setMinutes(r.start+DB.config.lateMin);if(n>d){r.status='noshow';r.auto=true;ch++}}
+ if(ch)save();return ch;
+}
+function anonymizeOlder(months){
+ const c=new Date();c.setMonth(c.getMonth()-months);const cut=d2k(c);const map={};let n=0;
+ DB.reservations.forEach(r=>{if(r.user.anon||r.date>=cut)return;const k=personKey(r.user);if(!map[k])map[k]='p'+uid();r.user={anon:true,hasCard:hasCard(r),pk:map[k]};n++});
+ if(n)save();return n;
+}
+
+/* ---------- état de l'interface ---------- */
+const TABS=[{id:'resa',label:'Réservation'},{id:'search',label:'Recherche'},{id:'list',label:'Liste du jour'},{id:'stats',label:'Statistiques'},{id:'settings',label:'Paramètres'},{id:'about',label:'Mentions'}];
+const UI={tab:'resa',date:null,start:null,dur:180,onlyFree:false,listDate:null,listCancelled:false,metric:'res',draft:null,detail:null,setTab:'period',q:'',qstatus:''};
+function fixSlot(){
+ const days=periodDays();
+ if(!days.includes(UI.date)){const t=d2k(now());UI.date=days.includes(t)?t:days[0]}
+ const h=hoursOf(UI.date);
+ if(!h){UI.start=null;return}
+ if(UI.start==null||UI.start<h.o||UI.start>=h.c)UI.start=h.o;
+ UI.start=h.o+Math.floor((UI.start-h.o)/30)*30;
+ const maxD=Math.min(DB.config.maxMin,h.c-UI.start);
+ if(UI.dur>maxD)UI.dur=maxD;if(UI.dur<30)UI.dur=30;
+}
+
+/* ---------- calendrier & créneau ---------- */
+function dayRate(k){const h=hoursOf(k);if(!h)return 0;const cap=totalSeats()*(h.c-h.o);let m=0;for(const r of DB.reservations)if(r.date===k&&r.status!=='cancelled')m+=r.end-r.start;return cap?m/cap:0}
+function calendarHTML(){
+ const days=periodDays(),today=d2k(now());
+ let h=['L','M','M','J','V','S','D'].map(d=>`<div class="dow">${d}</div>`).join('');
+ if(days.length){const off=(k2d(days[0]).getDay()+6)%7;for(let i=0;i<off;i++)h+='<div class="day empty"></div>'}
+ for(const k of days){const open=hoursOf(k),r=dayRate(k);
+  h+=`<button class="day${k===UI.date?' sel':''}${k===today?' today':''}${open?'':' closed'}" data-act="day" data-date="${k}" title="${fmtDate(k,true)}"><div class="n">${k2d(k).getDate()}</div><div class="m">${open?Math.round(r*100)+' %':'fermé'}</div>${open?`<div class="pbar"><i style="width:${Math.min(100,r*100)}%"></i></div>`:''}</button>`}
+ const rng=days.length?`${fmtDate(days[0],true).replace(/^\S+ /,'')} – ${fmtDate(days[days.length-1],true).replace(/^\S+ /,'')}`:'';
+ return `<h3>Période</h3><p class="hint" style="margin:-4px 0 10px">${rng}</p><div class="pcal">${h}</div><p class="hint">Pourcentage : taux de réservation de la journée.</p>`;
+}
+function slotHTML(){
+ const h=hoursOf(UI.date);
+ if(!h)return `<h3>${cap1(fmtDate(UI.date,true))}</h3><p class="muted">La bibliothèque est fermée ce jour.</p>`;
+ let so='';for(let m=h.o;m<h.c;m+=30)so+=`<option value="${m}"${m===UI.start?' selected':''}>${fmtMin(m)}</option>`;
+ let du='';const maxD=Math.min(DB.config.maxMin,h.c-UI.start);for(let m=30;m<=maxD;m+=30)du+=`<option value="${m}"${m===UI.dur?' selected':''}>${fmtDur(m)}</option>`;
+ return `<h3>Créneau</h3><p style="margin:0 0 4px"><b>${cap1(fmtDate(UI.date,true))}</b></p><p class="hint" style="margin:0 0 6px">Ouverture ${fmtMin(h.o)} – ${fmtMin(h.c)}</p>
+  <div class="fg2"><div class="fg"><label for="sStart">Début</label><select id="sStart" data-ch="start">${so}</select></div><div class="fg"><label for="sDur">Durée (fin ${fmtMin(UI.start+UI.dur)})</label><select id="sDur" data-ch="dur">${du}</select></div></div>
+  <div class="row" style="margin-top:10px"><button class="btn sm" data-act="now">Maintenant</button></div>
+  <label class="chk" style="margin-top:12px"><input type="checkbox" data-ch="onlyFree"${UI.onlyFree?' checked':''}> N'afficher que les places libres</label>
+  <div class="legend" style="margin-top:10px"><span><i class="dotl"></i>Libre</span><span><i class="dotl res"></i>Réservée</span><span><i class="dotl occ"></i>Occupée</span></div>`;
+}
+function backupHTML(){
+ const lb=DB.lastBackup?new Date(DB.lastBackup):null,today=lb&&d2k(lb)===d2k(new Date());
+ const txt=lb?`Dernière sauvegarde ${today?"aujourd'hui":'le '+lb.toLocaleDateString('fr-FR')} à ${fmtMin(lb.getHours()*60+lb.getMinutes())}`:'Aucune sauvegarde pour le moment';
+ return `<h3>Sauvegarde</h3><div class="bk"><i class="${today?'':'warn'}"></i>${txt}</div><div class="row"><button class="btn sm pri" data-act="exportJson">Sauvegarder</button><button class="btn sm" data-act="importJson">Restaurer</button></div><p class="hint">À faire chaque soir pendant la période.</p>`;
+}
+
+/* ---------- panorama (plan avec les places) ---------- */
+function tremiePoints(w,h,t,R,n){
+ const rc=R-t/2,cx0=t/2,cx1=w-t/2,cy=t/2,end=h-t/2;
+ const segs=[{l:[cx0,end,cx0,R]},{a:[R,R,Math.PI,1.5*Math.PI]},{l:[R,cy,w-R,cy]},{a:[w-R,R,1.5*Math.PI,2*Math.PI]},{l:[cx1,R,cx1,end]}];
+ segs.forEach(s=>s.len=s.l?Math.hypot(s.l[2]-s.l[0],s.l[3]-s.l[1]):rc*(s.a[3]-s.a[2]));
+ const L=segs.reduce((a,s)=>a+s.len,0),pts=[];
+ for(let i=0;i<n;i++){let d=L*(i+.5)/n;for(const s of segs){if(d<=s.len||s===segs[segs.length-1]){if(s.l){const f=s.len?d/s.len:0;pts.push([s.l[0]+(s.l[2]-s.l[0])*f,s.l[1]+(s.l[3]-s.l[1])*f])}else{const ang=s.a[2]+d/rc;pts.push([s.a[0]+rc*Math.cos(ang),s.a[1]+rc*Math.sin(ang)])}break}d-=s.len}}
+ const path=`M ${cx0} ${h} L ${cx0} ${R} A ${rc} ${rc} 0 0 1 ${R} ${cy} L ${w-R} ${cy} A ${rc} ${rc} 0 0 1 ${cx1} ${R} L ${cx1} ${h}`;
+ return{pts,path};
+}
+/* place les n places dans un rectangle, avec la plus grande taille possible (30 max) */
+function gridFit(n,x,y,w,h){
+ let best={c:1,size:0};
+ for(let c=1;c<=n;c++){const r=Math.ceil(n/c),s=Math.min(w/c,h/r);if(s>best.size)best={c,size:s}}
+ const c=best.c,r=Math.ceil(n/c),cell=Math.min(best.size,36),d=Math.max(12,Math.min(30,cell*0.84));
+ const gx=x+(w-c*cell)/2,gy=y+(h-r*cell)/2,pts=[];
+ for(let i=0;i<n;i++){pts.push([gx+(i%c)*cell+cell/2,gy+Math.floor(i/c)*cell+cell/2])}
+ return{pts,r:d/2};
+}
+function seatSVG(l,sp,s,e,cx,cy,r){
+ const st=seatState(UI.date,l,s,e),masked=UI.onlyFree&&st!=='free'?' masked':'';
+ const t=st==='free'?'libre':st==='res'?'réservée':'occupée';
+ return{free:st==='free',svg:`<g class="seat ${st==='free'?'':st}${masked}" data-act="seat" data-seat="${esc(l)}" data-space="${esc(sp.id)}"><title>${esc(l)} – ${t}</title><circle cx="${cx.toFixed(1)}" cy="${cy.toFixed(1)}" r="${r.toFixed(1)}"/><text x="${cx.toFixed(1)}" y="${(cy+3.5).toFixed(1)}" text-anchor="middle" style="font-size:${Math.max(8,Math.min(10,r*0.7)).toFixed(1)}px">${esc(l.split(' ').pop())}</text></g>`};
+}
+function spaceSVG(sp,s,e){
+ const g=sp.shape,{x,y,w,h}=g,labels=seatLabels(sp);let free=0,seats='';
+ const add=(l,cx,cy,r)=>{const o=seatSVG(l,sp,s,e,cx,cy,r);if(o.free)free++;seats+=o.svg};
+ if(sp.form==='tremie'){
+  const t=Math.max(30,Math.min(44,Math.min(w,h)/8)),R=t+28,{pts,path}=tremiePoints(w,h,t,R,labels.length);
+  const r=Math.min(14,t/2-2);
+  labels.forEach((l,i)=>{const q=pts[labels.length-1-i];add(l,x+q[0],y+q[1],r)});
+  return{free,svg:`<g transform="translate(${x} ${y})"><path d="${path}" fill="none" stroke="#dcdbd5" stroke-width="${t+2}"/><path d="${path}" fill="none" stroke="#fbfbf8" stroke-width="${t}"/></g>${seats}<text x="${x+w/2}" y="${y+h*0.55}" text-anchor="middle" class="nm">${esc(sp.name)}</text><text x="${x+w/2}" y="${y+h*0.55+18}" text-anchor="middle" class="fr">${free}/${labels.length} libres</text>`};
+ }
+ if(sp.form==='table'||sp.form==='tablev'){
+  const f=gridFit(labels.length,x+5,y+5,w-10,h-10);labels.forEach((l,i)=>add(l,f.pts[i][0],f.pts[i][1],f.r));
+  return{free,svg:`<rect class="tbl" x="${x}" y="${y}" width="${w}" height="${h}" rx="8"/><text x="${x+w/2}" y="${y-6}" text-anchor="middle" class="fr"><tspan style="font-weight:600;fill:#1d2025">${esc(sp.prefix)}</tspan> · ${free}/${labels.length}</text>${seats}`};
+ }
+ const f=gridFit(labels.length,x+8,y+30,w-16,h-38);labels.forEach((l,i)=>add(l,f.pts[i][0],f.pts[i][1],f.r));
+ return{free,svg:`<rect class="sp-b" x="${x}" y="${y}" width="${w}" height="${h}" rx="${sp.form==='carrel'?6:10}"/><text x="${x+12}" y="${y+20}" class="nm">${esc(BIB.trunc(sp.name,Math.floor(w/10)))}</text><text x="${x+w-12}" y="${y+20}" text-anchor="end" class="fr">${free}/${labels.length} libres</text>${seats}`};
+}
+function panoramaHTML(){
+ const h=hoursOf(UI.date);
+ if(!h)return '<h3>Panorama</h3><p class="muted">Bibliothèque fermée ce jour.</p>';
+ const s=UI.start,e=UI.start+UI.dur,P=DB.config.plan;let totFree=0,tot=0,body='';
+ for(const g of P.shapes){
+  if(g.kind==='label'){body+=`<text x="${g.x}" y="${g.y+14}" class="fl">${esc(g.name.toUpperCase())}</text>`;continue}
+  if(g.kind==='decor'){body+=`<g class="decor"><rect x="${g.x}" y="${g.y}" width="${g.w}" height="${g.h}" rx="6"/><text x="${g.x+g.w/2}" y="${g.y+g.h/2+4}" text-anchor="middle">${esc(g.name)}</text></g>`;continue}
+  const sp=spaceById(g.id),o=spaceSVG(sp,s,e);totFree+=o.free;tot+=sp.count;body+=o.svg;
+ }
+ return `<div class="row" style="justify-content:space-between;align-items:baseline;margin-bottom:8px"><h2>Panorama <span class="muted" style="font-size:13px;font-weight:400">${fmtDate(UI.date,true)}, ${fmtMin(s)} – ${fmtMin(e)}</span></h2><span class="meta"><b style="font-size:20px">${totFree}</b> places libres sur ${tot}</span></div>
+ <svg class="pano" viewBox="0 0 ${BIB.Plan.W} ${P.height}" role="img" aria-label="Plan des places">${body}</svg>`;
+}
+
+/* ---------- tiroir : réservation ---------- */
+function openDrawer(){$('#drawer').classList.add('open');$('#ov').classList.add('open')}
+function closeDrawer(){$('#drawer').classList.remove('open');$('#ov').classList.remove('open');UI.draft=null;UI.detail=null}
+function freeSeatsIn(spaceId,date,s,e){const sp=spaceById(spaceId);return sp?seatLabels(sp).filter(l=>seatState(date,l,s,e)==='free'):[]}
+function openBooking(spaceId,seat){
+ UI.detail=null;UI.draft={date:UI.date,start:UI.start,end:UI.start+UI.dur,spaceId,err:'',people:[{seat,nom:'',prenom:'',carte:'',contact:''}]};
+ openDrawer();renderDrawer();setTimeout(()=>{const i=$('#drawer input');if(i)i.focus()},220);
+}
+function bookingHTML(){
+ const d=UI.draft,sp=spaceById(d.spaceId),free=freeSeatsIn(d.spaceId,d.date,d.start,d.end),chosen=d.people.map(p=>p.seat);
+ const people=d.people.map((p,i)=>{
+  const o=free.filter(l=>l===p.seat||!chosen.includes(l)).map(l=>`<option${l===p.seat?' selected':''}>${esc(l)}</option>`).join('');
+  return `<div class="person"><div class="ph"><b>${i===0?'Titulaire de la réservation':'Usager '+(i+1)}</b>${i>0?`<button class="btn sm ghost red" data-act="removePerson" data-i="${i}">Retirer</button>`:''}</div>
+   <div class="fg2"><div class="fg"><label>Nom</label><input data-ch="pf" data-i="${i}" data-f="nom" value="${esc(p.nom)}"></div><div class="fg"><label>Prénom</label><input data-ch="pf" data-i="${i}" data-f="prenom" value="${esc(p.prenom)}"></div>
+   <div class="fg"><label>N° de carte (facultatif)</label><input data-ch="pf" data-i="${i}" data-f="carte" value="${esc(p.carte)}" inputmode="numeric"></div><div class="fg"><label>Téléphone ou mail (facultatif)</label><input data-ch="pf" data-i="${i}" data-f="contact" value="${esc(p.contact)}"></div>
+   <div class="fg"><label>Place</label><select data-ch="pseat" data-i="${i}">${o}</select></div></div></div>`;
+ }).join('');
+ const remaining=free.length-d.people.length;
+ return `<button class="x" data-act="closeDrawer" aria-label="Fermer">×</button><h3>Réserver · ${esc(sp.name)}</h3>
+  <p class="sub">${fmtDate(d.date,true)} · ${fmtMin(d.start)} – ${fmtMin(d.end)} (${fmtDur(d.end-d.start)})</p>
+  ${people}
+  <div class="row"><button class="btn sm" data-act="addPerson"${remaining<=0?' disabled':''}>+ Ajouter un usager</button><span class="hint" style="margin:0">${remaining>0?remaining+' place(s) encore libre(s) ici':'Plus de place libre ici'}</span></div>
+  ${d.err?`<div class="err errl">${esc(d.err)}</div>`:''}
+  <div class="acts"><button class="btn pri" data-act="confirmBooking">Réserver</button><button class="btn ghost" data-act="closeDrawer">Annuler</button></div>
+  <p class="hint">${fmtDur(DB.config.maxMin)} max par personne et par jour. Place libérée automatiquement ${DB.config.lateMin} min après le début si l'usager n'est pas pointé. Sans contact saisi, celui du titulaire est repris.</p>`;
+}
+function confirmBooking(){
+ const d=UI.draft,errs=[],max=DB.config.maxMin,dur=d.end-d.start;
+ d.people.forEach((p,i)=>{['nom','prenom','carte','contact'].forEach(f=>p[f]=String(p[f]||'').trim());const who=i===0?'Titulaire':'Usager '+(i+1);
+  if(!p.nom||!p.prenom)errs.push(`${who} : nom et prénom obligatoires.`);
+  if(p.contact&&!validContact(p.contact))errs.push(`${who} : téléphone (10 chiffres) ou mail invalide. Laissez vide s'il n'est pas connu.`)});
+ if(!errs.length){
+  const keys=d.people.map(personKey);
+  if(new Set(keys).size!==keys.length)errs.push('Une même personne figure deux fois dans la réservation.');
+  const seats=d.people.map(p=>p.seat);
+  if(new Set(seats).size!==seats.length)errs.push('Deux usagers ont la même place.');
+  seats.forEach(s=>{if(seatState(d.date,s,d.start,d.end)!=='free')errs.push(`La place ${s} n'est plus libre sur ce créneau.`)});
+  d.people.forEach((p,i)=>{let used=0,clash=false;for(const r of DB.reservations){if(r.date!==d.date||!ACTIVE(r)||personKey(r.user)!==keys[i])continue;used+=r.end-r.start;if(overlap(d.start,d.end,r.start,r.end))clash=true}
+   if(clash)errs.push(`${p.prenom} ${p.nom} a déjà une réservation sur ce créneau.`);else if(used+dur>max)errs.push(`${p.prenom} ${p.nom} dépasserait la limite de ${fmtDur(max)} pour la journée (déjà ${fmtDur(used)}).`)});
+ }
+ if(errs.length){d.err=errs.join('\n');renderDrawer();return}
+ const gid=uid(),ts=new Date().toISOString();
+ d.people.forEach((p,i)=>DB.reservations.push({id:uid(),groupId:gid,date:d.date,start:d.start,end:d.end,spaceId:d.spaceId,seat:p.seat,titulaire:i===0,user:{nom:p.nom,prenom:p.prenom,carte:p.carte,contact:p.contact||d.people[0].contact},status:'reserved',createdAt:ts}));
+ save();toast(`Réservation enregistrée : ${d.people.map(p=>p.seat).join(', ')}`);closeDrawer();render();
+}
+
+/* ---------- tiroir : détail d'une place ---------- */
+function openDetail(date,seat){UI.draft=null;UI.detail={date,seat};openDrawer();renderDrawer()}
+function resActions(r){
+ const b=[];
+ if(r.status==='reserved'){b.push(`<button class="btn sm pri" data-act="arrive" data-id="${r.id}">Arrivé</button>`);b.push(`<button class="btn sm" data-act="noshow" data-id="${r.id}">Absent – libérer</button>`)}
+ if(r.status==='arrived')b.push(`<button class="btn sm" data-act="unarrive" data-id="${r.id}">Annuler l'arrivée</button>`);
+ if(r.status==='noshow')b.push(`<button class="btn sm" data-act="lateArrive" data-id="${r.id}">Arrivé finalement</button>`);
+ if(r.status!=='cancelled')b.push(`<button class="btn sm ghost red" data-act="cancel" data-id="${r.id}">Annuler</button>`);
+ const g=DB.reservations.filter(x=>x.groupId===r.groupId&&x.status!=='cancelled'),gRes=g.filter(x=>x.status==='reserved'),gb=[];
+ if(gRes.length>1&&r.status==='reserved'){gb.push(`<button class="btn sm" data-act="arriveGroup" data-id="${r.id}">Tout le groupe arrivé (${gRes.length})</button>`);gb.push(`<button class="btn sm" data-act="noshowGroup" data-id="${r.id}">Tout le groupe absent (${gRes.length})</button>`)}
+ if(g.length>1)gb.push(`<button class="btn sm ghost red" data-act="cancelGroup" data-id="${r.id}">Annuler le groupe (${g.length})</button>`);
+ return `<div class="acts">${b.join('')}</div>`+(gb.length?`<div class="acts" style="border-top:1px solid var(--line);padding-top:10px"><span class="hint" style="width:100%;margin:0">Groupe</span>${gb.join('')}</div>`:'');
+}
+function resCard(r,cur){
+ const sp=spaceById(r.spaceId),g=DB.reservations.filter(x=>x.groupId===r.groupId&&x.id!==r.id);
+ const contact=r.user.anon?'':[r.user.carte?'Carte '+esc(r.user.carte):'Sans carte',r.user.contact?esc(r.user.contact):'Pas de contact'].join(' · ');
+ return `<div class="resitem${cur?' cur':''}"><div class="row" style="justify-content:space-between"><b>${esc(userName(r))}</b><span class="badge b-${r.status}">${STATUS[r.status]}${r.auto?' (auto)':''}</span></div>
+  <div class="hint" style="margin-top:4px">${fmtDate(r.date,true)} · ${fmtMin(r.start)}–${fmtMin(r.end)} · ${esc(sp?sp.name:r.spaceId)} · place <b>${esc(r.seat)}</b></div>
+  ${contact?`<div class="hint" style="margin:2px 0 0">${contact}</div>`:''}
+  ${g.length?`<div class="hint" style="margin:2px 0 0">Groupe : ${g.map(x=>esc(userName(x))+' ('+esc(x.seat)+', '+STATUS[x.status].toLowerCase()+')').join(', ')}</div>`:''}
+  ${resActions(r)}</div>`;
+}
+function detailHTML(){
+ const{date,seat}=UI.detail,list=DB.reservations.filter(r=>r.date===date&&r.seat===seat).sort((a,b)=>a.start-b.start);
+ const s=UI.start,e=UI.start+UI.dur,free=seatState(date,seat,s,e)==='free';
+ return `<button class="x" data-act="closeDrawer" aria-label="Fermer">×</button><h3>Place ${esc(seat)}</h3><p class="sub">${fmtDate(date,true)} · toutes les réservations du jour</p><div style="margin-top:12px">
+  ${list.length?list.map(r=>resCard(r,ACTIVE(r)&&overlap(s,e,r.start,r.end))).join(''):'<p class="muted">Aucune réservation ce jour.</p>'}</div>
+  ${free&&date===UI.date?`<button class="btn pri" data-act="bookFromDetail" data-seat="${esc(seat)}">Réserver cette place (${fmtMin(s)} – ${fmtMin(e)})</button>`:''}`;
+}
+function renderDrawer(){if(UI.draft)$('#drawer').innerHTML=bookingHTML();else if(UI.detail)$('#drawer').innerHTML=detailHTML()}
+function afterChange(){save();render();if(UI.detail)renderDrawer()}
+async function doAction(act,id){
+ const r=DB.reservations.find(x=>x.id===id);if(!r)return;
+ if(act==='arrive'){r.status='arrived';r.arrivedAt=now().toISOString()}
+ else if(act==='unarrive'){r.status='reserved';delete r.arrivedAt}
+ else if(act==='noshow'){r.status='noshow';r.auto=false}
+ else if(act==='lateArrive'){if(seatState(r.date,r.seat,r.start,r.end,r.id)!=='free'){info('Place réattribuée',`La place ${r.seat} a été réattribuée entre-temps. Faites une nouvelle réservation sur une autre place.`);return}r.status='arrived';r.auto=false;r.arrivedAt=now().toISOString()}
+ else if(act==='cancel'){if(!await ask('Annuler cette réservation ?',`${esc(userName(r))} · place ${esc(r.seat)}, ${fmtMin(r.start)}–${fmtMin(r.end)}.`,{ok:'Annuler la réservation',cancel:'Garder',danger:true}))return;r.status='cancelled';toast('Réservation annulée')}
+ else if(act==='arriveGroup'||act==='noshowGroup'){const g=DB.reservations.filter(x=>x.groupId===r.groupId&&x.status==='reserved'),t=now().toISOString();g.forEach(x=>{if(act==='arriveGroup'){x.status='arrived';x.arrivedAt=t}else{x.status='noshow';x.auto=false}});toast(act==='arriveGroup'?`${g.length} arrivées pointées`:`${g.length} places libérées`)}
+ else if(act==='cancelGroup'){const g=DB.reservations.filter(x=>x.groupId===r.groupId&&x.status!=='cancelled');if(!await ask(`Annuler les ${g.length} réservations du groupe ?`,esc(g.map(x=>userName(x)+' ('+x.seat+')').join(', ')),{ok:'Annuler le groupe',cancel:'Garder',danger:true}))return;g.forEach(x=>x.status='cancelled');toast('Groupe annulé')}
+ afterChange();
+}
+
+/* ---------- recherche ---------- */
+function searchHTML(){
+ return `<div class="bar"><input id="q" class="min" style="flex:1;min-width:220px;padding:7px 10px" placeholder="Nom, prénom, carte, téléphone, mail ou place (ex. A1 03)" value="${esc(UI.q)}" data-ch="q" aria-label="Rechercher">
+  <select id="qstatus" class="min" data-ch="qstatus" aria-label="Statut"><option value="">Tous les statuts</option>${Object.entries(STATUS).map(([k,v])=>`<option value="${k}"${UI.qstatus===k?' selected':''}>${v}</option>`).join('')}</select></div><div class="card" id="searchResults"></div>`;
+}
+function renderSearch(){
+ const q=norm(UI.q),st=UI.qstatus,el=$('#searchResults');
+ if(q.length<2&&!st){el.innerHTML='<p class="muted" style="margin:0">Saisissez au moins 2 caractères ou choisissez un statut.</p>';return}
+ const qd=q.replace(/\D/g,'');
+ const res=DB.reservations.filter(r=>{if(st&&r.status!==st)return false;if(q.length<2)return true;
+  const hay=norm([r.user.nom,r.user.prenom,r.user.prenom+' '+r.user.nom,r.user.nom+' '+r.user.prenom,r.user.carte,r.user.contact,r.seat].join(' | '));
+  return hay.includes(q)||(r.user.contact&&qd.length>=4&&r.user.contact.replace(/\D/g,'').includes(qd))}).sort((a,b)=>a.date.localeCompare(b.date)||a.start-b.start);
+ el.innerHTML=`<h3>${res.length} résultat(s)</h3>`+(res.length?res.slice(0,200).map(r=>resCard(r,false)).join(''):'<p class="muted">Aucune réservation trouvée.</p>');
+}
+
+/* ---------- liste du jour ---------- */
+function listHTML(){
+ const days=periodDays();if(!days.includes(UI.listDate))UI.listDate=days.includes(UI.date)?UI.date:days[0];
+ const k=UI.listDate;
+ const blocks=spaces().map(sp=>{
+  const rs=DB.reservations.filter(r=>r.date===k&&r.spaceId===sp.id&&(UI.listCancelled||r.status!=='cancelled')).sort((a,b)=>a.start-b.start||a.seat.localeCompare(b.seat));
+  if(!rs.length)return'';
+  return `<div class="space-block"><h3 style="margin-top:16px">${esc(sp.name)} · ${rs.length} réservation(s)</h3><div class="tw"><table class="t"><thead><tr><th>Créneau</th><th>Place</th><th>Nom</th><th>Prénom</th><th>Carte</th><th>Contact</th><th>Statut</th><th style="width:110px">Émargement</th></tr></thead><tbody>
+   ${rs.map(r=>`<tr><td>${fmtMin(r.start)}–${fmtMin(r.end)}</td><td>${esc(r.seat)}</td><td>${r.user.anon?'—':esc(r.user.nom)}</td><td>${r.user.anon?'—':esc(r.user.prenom)}</td><td>${esc(r.user.carte||'')}</td><td>${esc(r.user.contact||'')}</td><td><span class="badge b-${r.status}">${STATUS[r.status]}</span></td><td></td></tr>`).join('')}</tbody></table></div></div>`;
+ }).join('');
+ return `<div class="bar"><select class="min" data-ch="listDate" aria-label="Jour">${days.map(d=>`<option value="${d}"${d===k?' selected':''}>${cap1(fmtDate(d,true))}</option>`).join('')}</select>
+  <label class="chk" style="margin:0"><input type="checkbox" data-ch="listCancelled"${UI.listCancelled?' checked':''}> Inclure les annulations</label><span class="sp1"></span><button class="btn sm ghost" data-act="print">Imprimer</button></div>
+  <div class="card" id="dayList"><h2>Liste des réservations · ${fmtDate(k,true)}</h2>${blocks||'<p class="muted">Aucune réservation ce jour.</p>'}</div>`;
+}
+
+/* ---------- statistiques ---------- */
+function computeStats(){
+ const days=periodDays(),sps=spaces(),cap={},res={},pres={};
+ sps.forEach(s=>{cap[s.id]={};res[s.id]={};pres[s.id]={};days.forEach(k=>{const h=hoursOf(k);cap[s.id][k]=h?s.count*(h.c-h.o):0;res[s.id][k]=0;pres[s.id][k]=0})});
+ for(const r of DB.reservations){if(r.status==='cancelled'||!res[r.spaceId]||res[r.spaceId][r.date]==null)continue;const m=r.end-r.start;res[r.spaceId][r.date]+=m;if(r.status==='arrived')pres[r.spaceId][r.date]+=m}
+ const weeks=[];days.forEach(k=>{const w=weekKey(k);let o=weeks.find(x=>x.k===w);if(!o){o={k:w,days:[]};weeks.push(o)}o.days.push(k)});
+ weeks.forEach(w=>w.label=w.days.length>1?`Sem. ${fmtDate(w.days[0])}–${fmtDate(w.days[w.days.length-1])}`:fmtDate(w.days[0]));
+ const sum=(obj,ids,ks)=>ids.reduce((a,id)=>a+ks.reduce((b,k)=>b+(obj[id][k]||0),0),0);
+ return {days,weeks,cap,res,pres,sum,ids:sps.map(s=>s.id),sps};
+}
+function heatColor(x){if(!(x>0))return 'transparent';return `rgba(245,165,36,${0.1+Math.min(1,x)*0.8})`}
+function statsHTML(){
+ const S=computeStats(),M=UI.metric==='res'?S.res:S.pres;
+ const rate=(ids,ks)=>{const c=S.sum(S.cap,ids,ks);return c?S.sum(M,ids,ks)/c:NaN};
+ const cell=x=>`<td class="n" style="background:${isFinite(x)?heatColor(x):'#f4f5f7'}">${pct(x)}</td>`;
+ const rows=cols=>S.sps.map(sp=>`<tr><td>${esc(sp.name)}</td>${cols.map(ks=>cell(rate([sp.id],ks))).join('')}</tr>`).join('')+`<tr class="tot"><td>Global</td>${cols.map(ks=>cell(rate(S.ids,ks))).join('')}</tr>`;
+ const dayCols=S.days.map(k=>[k]),weekCols=S.weeks.map(w=>w.days).concat([S.days]);
+ const all=DB.reservations.filter(r=>r.status!=='cancelled'),withCard=all.filter(hasCard).length;
+ const persons=new Set(all.map(r=>personKey(r.user))),personsCard=new Set(all.filter(hasCard).map(r=>personKey(r.user)));
+ const arrived=all.filter(r=>r.status==='arrived').length,noshow=all.filter(r=>r.status==='noshow').length;
+ const groups=new Set(all.filter(r=>all.filter(x=>x.groupId===r.groupId).length>1).map(r=>r.groupId)).size;
+ const hs=S.days.map(hoursOf).filter(Boolean),minO=hs.length?Math.min(...hs.map(h=>h.o)):540,maxC=hs.length?Math.max(...hs.map(h=>h.c)):1140;
+ const slots=[];for(let m=minO;m<maxC;m+=30)slots.push(m);
+ const T=totalSeats();
+ const heat=`<table class="heat"><tr><th></th>${slots.map(m=>`<th>${m%60?'':fmtMin(m).slice(0,2)+'h'}</th>`).join('')}</tr>`+S.days.map(k=>{const h=hoursOf(k);
+  return `<tr><th style="text-align:right;padding-right:8px">${fmtDate(k)}</th>${slots.map(m=>{if(!h||m<h.o||m>=h.c)return'<td class="cl"></td>';
+   const n=DB.reservations.filter(r=>r.date===k&&(UI.metric==='res'?r.status!=='cancelled':r.status==='arrived')&&overlap(m,m+30,r.start,r.end)).length,x=T?n/T:0;
+   return `<td style="background:${heatColor(x)}" title="${fmtDate(k)} ${fmtMin(m)} : ${n}/${T} places (${pct(x)})">${n?Math.round(x*100):''}</td>`}).join('')}</tr>`}).join('')+'</table>';
+ return `<div class="bar"><div class="seg"><button data-act="metric" data-m="res" class="${UI.metric==='res'?'on':''}">Réservé</button><button data-act="metric" data-m="pres" class="${UI.metric==='pres'?'on':''}">Présent</button></div>
+  <span class="meta">${UI.metric==='res'?'Heures-places réservées (hors annulations)':'Heures-places réellement occupées (pointées « Arrivé »)'} ÷ heures-places disponibles</span><span class="sp1"></span>
+  <button class="btn sm ghost" data-act="exportStats">Exporter les stats</button><button class="btn sm ghost" data-act="exportRes">Exporter les réservations</button></div>
+  <div class="kpis">
+   <div class="kpi"><b>${all.length}</b><span>inscriptions (hors annulations) · ${persons.size} personnes distinctes</span></div>
+   <div class="kpi"><b>${pct(all.length?withCard/all.length:NaN)}</b><span>usagers BIB (avec carte) : ${withCard} inscriptions · ${personsCard.size} personnes</span></div>
+   <div class="kpi"><b>${pct(all.length?(all.length-withCard)/all.length:NaN)}</b><span>non-usagers (sans carte) : ${all.length-withCard} inscriptions</span></div>
+   <div class="kpi"><b>${pct(arrived+noshow?noshow/(arrived+noshow):NaN)}</b><span>taux d'absence : ${noshow} absents sur ${arrived+noshow}</span></div>
+   <div class="kpi"><b>${groups}</b><span>réservations de groupe</span></div>
+  </div>
+  <div class="card tw"><h3>Par semaine</h3><table class="t"><thead><tr><th>Espace</th>${S.weeks.map(w=>`<th class="n">${w.label}</th>`).join('')}<th class="n">Période entière</th></tr></thead><tbody>${rows(weekCols)}</tbody></table></div>
+  <div class="card tw"><h3>Par jour</h3><table class="t"><thead><tr><th>Espace</th>${S.days.map(k=>`<th class="n">${DOW_FR[k2d(k).getDay()].slice(0,3)}. ${fmtDate(k)}</th>`).join('')}</tr></thead><tbody>${rows(dayCols)}</tbody></table></div>
+  <div class="card tw"><h3>Affluence par demi-heure (toutes places, en %)</h3>${heat}</div>`;
+}
+const csvPct=x=>isFinite(x)?(x*100).toFixed(1).replace('.',','):'';
+const csvH=m=>(m/60).toFixed(2).replace('.',',');
+function exportStats(){
+ const S=computeStats(),out=[['Niveau','Espace','Période','Capacité (heures-places)','Réservé (h)','Présent (h)','Taux de réservation (%)','Taux de présence (%)']];
+ const line=(niv,name,label,ids,ks)=>{const c=S.sum(S.cap,ids,ks),r=S.sum(S.res,ids,ks),p=S.sum(S.pres,ids,ks);out.push([niv,name,label,csvH(c),csvH(r),csvH(p),csvPct(c?r/c:NaN),csvPct(c?p/c:NaN)])};
+ S.sps.forEach(sp=>S.days.forEach(k=>line('Jour',sp.name,fmtDate(k,true),[sp.id],[k])));S.days.forEach(k=>line('Jour','Global',fmtDate(k,true),S.ids,[k]));
+ S.sps.forEach(sp=>S.weeks.forEach(w=>line('Semaine',sp.name,w.label,[sp.id],w.days)));S.weeks.forEach(w=>line('Semaine','Global',w.label,S.ids,w.days));
+ S.sps.forEach(sp=>line('Période',sp.name,'Période entière',[sp.id],S.days));line('Période','Global','Période entière',S.ids,S.days);
+ const all=DB.reservations.filter(r=>r.status!=='cancelled'),wc=all.filter(hasCard).length;
+ out.push([],['Public','Inscriptions',all.length],['Public','Avec carte BIB',wc,csvPct(all.length?wc/all.length:NaN)+' %'],['Public','Sans carte',all.length-wc,csvPct(all.length?(all.length-wc)/all.length:NaN)+' %']);
+ BIB.csv(`revisions-stats-${DB.config.start}.csv`,out);toast('Export des statistiques téléchargé');
+}
+function exportRes(){
+ const out=[['Date','Début','Fin','Espace','Place','Nom','Prénom','N° carte','Contact','Titulaire','Groupe','Statut','Créée le']];
+ DB.reservations.slice().sort((a,b)=>a.date.localeCompare(b.date)||a.start-b.start).forEach(r=>{const sp=spaceById(r.spaceId);
+  out.push([fmtDate(r.date,true),fmtMin(r.start),fmtMin(r.end),sp?sp.name:r.spaceId,r.seat,r.user.anon?'':r.user.nom,r.user.anon?'':r.user.prenom,r.user.anon?(r.user.hasCard?'oui':''):r.user.carte,r.user.anon?'':r.user.contact,r.titulaire?'oui':'',r.groupId,STATUS[r.status],r.createdAt?new Date(r.createdAt).toLocaleString('fr-FR'):''])});
+ BIB.csv(`revisions-reservations-${DB.config.start}.csv`,out);toast('Export des réservations téléchargé');
+}
+
+/* ---------- paramètres (protégés) ---------- */
+let editorRef=null;
+function periodSettingsHTML(){
+ const c=DB.config,order=[1,2,3,4,5,6,0];
+ const hours=order.map(d=>{const h=c.hours[d]||{o:540,c:1140,closed:true};return `<div class="hrow"><b style="text-transform:capitalize">${DOW_FR[d]}</b><label class="chk"><input type="checkbox" id="hx${d}"${h.closed?'':' checked'}> ouvert</label><input type="time" step="1800" id="ho${d}" value="${fmtMin(h.o)}" aria-label="Ouverture ${DOW_FR[d]}"><input type="time" step="1800" id="hc${d}" value="${fmtMin(h.c)}" aria-label="Fermeture ${DOW_FR[d]}"></div>`}).join('');
+ return `<div class="set"><div>
+  <div class="card"><h3>Période et règles</h3>
+   <div class="fg2"><div class="fg"><label for="cStart">Premier jour</label><input type="date" id="cStart" value="${c.start}"></div><div class="fg"><label for="cEnd">Dernier jour</label><input type="date" id="cEnd" value="${c.end}"></div>
+   <div class="fg"><label for="cMax">Durée max. par personne et par jour (min)</label><input type="number" id="cMax" step="30" min="30" value="${c.maxMin}"></div><div class="fg"><label for="cLate">Libération auto après un retard de (min)</label><input type="number" id="cLate" min="5" value="${c.lateMin}"></div></div></div>
+  <div class="card"><h3>Horaires pendant la période</h3>${hours}<p class="hint">Propres à la période de révisions. Les fermetures des réglages communs (jours fériés…) s'appliquent aussi.</p></div>
+ </div><div>
+  <div class="card"><h3>Mentions et contact</h3>
+   <div class="fg"><label for="cAuthor">Conception et réalisation</label><input id="cAuthor" value="${esc(c.author)}"></div>
+   <div class="fg"><label for="cOrg">Structure éditrice</label><input id="cOrg" value="${esc(c.org)}"></div>
+   <div class="fg"><label for="cMail">Adresse mail de contact (remarques, bugs, assistance)</label><input id="cMail" type="email" value="${esc(c.contactEmail)}" placeholder="prenom.nom@ville-dunkerque.fr"></div></div>
+  <div class="card"><h3>Heure simulée (test)</h3><p class="hint" style="margin-top:0">L'outil se comporte comme s'il était à cette date et à cette heure (pointage, libération automatique, bouton « Maintenant »).</p>
+   <div class="row"><input type="datetime-local" id="simNow" class="min" value="${esc(c.simNow)}"><button class="btn sm" data-act="simApply">Appliquer</button><button class="btn sm ghost" data-act="simReset">Heure réelle</button></div></div>
+  <div class="row" style="justify-content:flex-end"><button class="btn ghost" data-act="cancelSettings">Annuler les modifications</button><button class="btn pri" data-act="saveSettings">Enregistrer</button></div>
+ </div></div>`;
+}
+function dataSettingsHTML(){
+ return `<div class="set"><div class="card"><h3>Sauvegarde du module</h3>
+  <p class="muted" style="margin-top:0">${DB.reservations.length} réservation(s) sur ce poste.</p>
+  <div class="row"><button class="btn sm pri" data-act="exportJson">Sauvegarder ce module</button><button class="btn sm" data-act="importJson">Restaurer ce module</button></div>
+  <p class="hint">« Restaurer » accepte aussi les sauvegardes de l'ancien outil autonome (fichier reservations-revisions.html).</p></div>
+  <div class="card"><h3>Données personnelles (RGPD)</h3><p class="hint" style="margin-top:0">À la fin de l'opération : supprime noms, prénoms, numéros de carte et contacts. Les statistiques restent calculables (personnes distinctes, part d'usagers BIB).</p>
+  <div class="row"><button class="btn sm red" data-act="anonymize">Anonymiser toutes les réservations</button><button class="btn sm ghost red" data-act="resetAll">Tout effacer dans ce module</button></div></div></div>`;
+}
+function settingsHTML(){
+ return `<div class="subnav"><div class="seg">${[['period','Période et règles'],['plan','Plan des places'],['data','Données du module']].map(([k,l])=>`<button data-act="setTab" data-t="${k}" class="${UI.setTab===k?'on':''}">${l}</button>`).join('')}</div><span class="sp1"></span><a class="btn sm ghost" href="index.html#reglages">Réglages communs</a></div><div id="setBody"></div>`;
+}
+function mountSettings(){
+ const b=$('#setBody');editorRef=null;
+ if(UI.setTab==='period'){b.innerHTML=periodSettingsHTML();return}
+ if(UI.setTab==='data'){b.innerHTML=dataSettingsHTML();return}
+ const prefixFor=()=>{const used=new Set(spaces().map(s=>s.prefix));let i=1;while(used.has('N'+i))i++;return 'N'+i};
+ editorRef=BIB.Plan.editor(b,{
+  plan:()=>DB.config.plan,
+  newSpace:()=>({prefix:prefixFor(),cap:4,floor:'1er étage',form:'room',w:200,h:117}),
+  fields:s=>`<div class="fg2"><div class="fg"><label>Préfixe des places</label><input data-f="prefix" value="${esc(s.prefix||'')}" maxlength="6"></div><div class="fg"><label>Nombre de places</label><input type="number" data-f="cap" data-n min="1" max="200" value="${s.cap||1}"></div></div>
+   <div class="fg"><label>Forme</label><select data-f="form">${Object.entries(FORMS).map(([k,v])=>`<option value="${k}"${s.form===k?' selected':''}>${v}</option>`).join('')}</select></div>
+   <div class="fg"><label>Étage (pour les listes)</label><input data-f="floor" value="${esc(s.floor||'')}"></div>
+   <p class="hint">Places nommées « ${esc(s.prefix||'?')} 01 », « ${esc(s.prefix||'?')} 02 »… Elles se placent seules dans la forme : agrandissez-la si elles sont trop petites.</p>`,
+  canDelete:async s=>{
+   if(s.kind!=='space')return true;
+   const n=DB.reservations.filter(r=>r.spaceId===s.id&&ACTIVE(r)).length;
+   return ask(`Supprimer « ${esc(s.name)} » ?`,n?`<b>${n} réservation(s) en cours</b> sur cet espace seront annulées à l'enregistrement du plan.`:'Les réservations passées restent dans l\'historique.',{ok:'Supprimer',danger:true});
+  },
+  validate:P=>{
+   const sp=P.shapes.filter(s=>s.kind==='space'),errs=[];
+   sp.forEach(s=>{if(!String(s.name).trim()||!String(s.prefix||'').trim())errs.push('Chaque espace doit avoir un nom et un préfixe.');if(/\s/.test(s.prefix||''))errs.push(`${s.name} : le préfixe ne doit pas contenir d'espace.`);if(!(+s.cap>=1&&+s.cap<=200))errs.push(`${s.name} : nombre de places invalide (1 à 200).`)});
+   const pf=sp.map(s=>s.prefix);if(new Set(pf).size!==pf.length)errs.push('Deux espaces ont le même préfixe.');
+   const lost=DB.reservations.filter(r=>ACTIVE(r)).filter(r=>{const s=sp.find(x=>x.id===r.spaceId);return s&&parseInt(r.seat.split(' ').pop(),10)>+s.cap});
+   if(lost.length)errs.push(`${lost.length} réservation(s) en cours portent sur des places que vous supprimez : annulez-les d'abord, ou gardez le nombre de places.`);
+   return errs;
+  },
+  defaults:defaultPlan,
+  onSave:P=>{
+   P.shapes.forEach(s=>{if(s.kind==='space'){s.cap=Math.max(1,Math.round(+s.cap||1));s.prefix=String(s.prefix).trim()}});
+   const ids=new Set(P.shapes.filter(s=>s.kind==='space').map(s=>s.id));let gone=0;
+   DB.reservations.forEach(r=>{if(!ids.has(r.spaceId)){if(ACTIVE(r)){r.status='cancelled';gone++}return}const s=P.shapes.find(x=>x.id===r.spaceId);r.seat=s.prefix+' '+r.seat.split(' ').pop()});
+   DB.config.plan=P;save();if(gone)toast(`${gone} réservation(s) annulée(s) sur les espaces supprimés`);
+  }
+ });
+}
+function saveSettings(){
+ const c=DB.config,errs=[];
+ const author=$('#cAuthor').value.trim(),org=$('#cOrg').value.trim(),contactEmail=$('#cMail').value.trim();
+ if(contactEmail&&!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(contactEmail))errs.push('Adresse mail de contact invalide.');
+ const start=$('#cStart').value,end=$('#cEnd').value;if(!start||!end||start>end)errs.push('Dates de période invalides.');
+ const maxMin=parseInt($('#cMax').value,10),lateMin=parseInt($('#cLate').value,10);
+ if(!(maxMin>=30))errs.push('Durée maximale invalide.');if(!(lateMin>=1))errs.push('Délai de retard invalide.');
+ const hours={};
+ for(let d=0;d<7;d++){const o=parseHM($('#ho'+d).value||'00:00'),cl=parseHM($('#hc'+d).value||'00:00'),x=!$('#hx'+d).checked;if(!x&&cl<=o)errs.push(`Horaires du ${DOW_FR[d]} invalides.`);hours[d]={o:Math.round(o/30)*30,c:Math.round(cl/30)*30,closed:x}}
+ if(errs.length){info('Paramètres non enregistrés',[...new Set(errs)].join('\n'));return}
+ Object.assign(c,{author,org,contactEmail,start,end,maxMin,lateMin,hours});save();fixSlot();render();toast('Paramètres enregistrés');
+}
+
+/* ---------- sauvegarde du module ---------- */
+function exportBackup(){
+ DB.lastBackup=new Date().toISOString();save();
+ BIB.download(`sauvegarde-revisions-${d2k(new Date())}-${pad(new Date().getHours())}h${pad(new Date().getMinutes())}.json`,JSON.stringify({app:'bib-module',module:KEY,date:new Date().toISOString(),data:DB},null,1),'application/json');
+ toast('Sauvegarde téléchargée');render();
+}
+/* sauvegarde de l'ancien outil autonome : on garde le plan d'origine, mis à jour avec les noms, préfixes et places de l'ancien */
+function fromOldFormat(d){
+ const nc=defaultConfig();
+ ['start','end','hours','maxMin','lateMin','author','org','contactEmail'].forEach(k=>{if(d.config[k]!=null)nc[k]=d.config[k]});
+ const plan=defaultPlan();let y=plan.height;
+ (d.config.spaces||[]).forEach(o=>{const s=plan.shapes.find(x=>x.id===o.id);
+  if(s)Object.assign(s,{name:o.name,prefix:o.prefix,cap:o.count,floor:o.floor});
+  else{plan.shapes.push({id:o.id,kind:'space',name:o.name,prefix:o.prefix,cap:o.count,floor:o.floor,form:['room','carrel','table','tablev','tremie'].includes(o.shape)?o.shape:'room',x:20,y,w:220,h:117});y+=130}});
+ plan.height=Math.min(3000,Math.max(plan.height,y+10));
+ nc.plan=plan;return {config:nc,reservations:d.reservations,lastBackup:d.lastBackup};
+}
+async function importBackup(){
+ const f=await BIB.pickFile();if(!f)return;
+ let j;try{j=JSON.parse(f.text)}catch(_){toast('Fichier de sauvegarde invalide',true);return}
+ let data=null;
+ if(j&&j.module===KEY)data=j.data;else if(j&&j.keys&&j.keys[KEY])data=j.keys[KEY];
+ else if(j&&j.config&&Array.isArray(j.reservations))data=j.config.plan?j:fromOldFormat(j);
+ if(!data||!Array.isArray(data.reservations)){toast('Ce fichier ne contient pas de réservations de révision',true);return}
+ if(!await ask('Restaurer ce module ?',`${data.reservations.length} réservation(s). Les données actuelles du module seront remplacées.`,{ok:'Restaurer',danger:true}))return;
+ BIB.write(KEY,data);load();closeDrawer();render();toast('Sauvegarde restaurée');
+}
+
+/* ---------- mentions ---------- */
+function aboutHTML(){
+ const c=DB.config,mail=c.contactEmail;
+ return `<div class="card legal"><h2>Mentions légales</h2>
+  <h3>Édition</h3><p>${esc(BIB.APP.name)} – Places de révision est un outil interne de gestion des réservations de places d'étude, édité par : ${esc(c.org)}.</p>
+  <h3>Conception et réalisation</h3><p>Outil conçu et réalisé par ${esc(c.author)}, en co-conception avec Claude, assistant d'intelligence artificielle développé par Anthropic. Module version ${APP_VERSION}.</p>
+  <h3>Propriété</h3><p>© ${new Date().getFullYear()} Ville de Dunkerque. Outil réalisé dans le cadre de missions de service public, réservé à un usage interne.</p>
+  <h3>Intelligence artificielle</h3><p>Le code a été rédigé avec l'assistance de Claude, sous la direction et la validation de son concepteur. L'outil ne fait appel à aucune intelligence artificielle pendant son utilisation : aucune donnée saisie n'est transmise à Claude, à Anthropic ni à aucun service extérieur.</p>
+  <h3>Données personnelles</h3><ul>
+   <li><b>Responsable du traitement</b> : Ville de Dunkerque.</li>
+   <li><b>Finalité</b> : gestion des réservations de places d'étude pendant la période de révisions et statistiques de fréquentation.</li>
+   <li><b>Données collectées</b> : nom et prénom ; facultativement, numéro de carte usager, téléphone ou adresse mail.</li>
+   <li><b>Stockage</b> : uniquement dans le navigateur du poste de réservation. Le site est hébergé par GitHub Pages, qui ne reçoit aucune donnée saisie.</li>
+   <li><b>Durée de conservation</b> : jusqu'à la fin de l'opération, puis anonymisation ; seules des statistiques sans données nominatives sont conservées.</li>
+   <li><b>Vos droits</b> : accès, rectification et effacement auprès de l'équipe de la bibliothèque ou du délégué à la protection des données de la Ville de Dunkerque.</li></ul></div>
+ <div class="card"><h2>Nous contacter</h2>
+  ${mail?`<p class="hint" style="margin-top:0">Le message s'ouvre dans votre messagerie, prêt à être envoyé à ${esc(mail)}.</p>
+   <div class="fg2"><div class="fg"><label for="mType">Type de demande</label><select id="mType"><option>Remarque ou suggestion</option><option>Signalement de bug</option><option>Besoin d'assistance</option></select></div><div class="fg"><label for="mName">Votre nom (facultatif)</label><input id="mName"></div></div>
+   <div class="fg"><label for="mSubj">Objet</label><input id="mSubj"></div><div class="fg"><label for="mBody">Message</label><textarea id="mBody" rows="5" placeholder="Pour un bug : ce que vous faisiez, ce qui s'est passé, ce que vous attendiez."></textarea></div>
+   <label class="chk"><input type="checkbox" id="mTech" checked> Joindre les informations techniques (version, navigateur, nombre de réservations)</label>
+   <button class="btn pri" data-act="sendMail">Préparer le mail</button>`:`<p class="muted" style="margin:0">Aucune adresse de contact n'est encore renseignée (Paramètres › Période et règles › Mentions et contact).</p>`}</div>`;
+}
+function sendMail(){
+ const c=DB.config,type=$('#mType').value,name=$('#mName').value.trim(),subj=$('#mSubj').value.trim(),body=$('#mBody').value.trim();
+ if(!body){toast('Le message est vide.',true);return}
+ let txt=body+(name?`\n\n${name}`:'');
+ if($('#mTech').checked)txt+=`\n\n---\nOutil : ${BIB.APP.name} – Places de révision ${APP_VERSION}\nNavigateur : ${navigator.userAgent}\nRéservations enregistrées : ${DB.reservations.length}\nDate : ${new Date().toLocaleString('fr-FR')}`;
+ window.location.href=`mailto:${encodeURIComponent(c.contactEmail)}?subject=${encodeURIComponent(`[${BIB.APP.name}] ${type}${subj?' – '+subj:''}`)}&body=${encodeURIComponent(txt)}`;
+ toast('Ouverture de la messagerie…');
+}
+
+/* ---------- rendu général ---------- */
+function tickerItems(){
+ const out=BIB.tickerBase(),T=d2k(now());
+ if(periodDays().includes(T)){const n=DB.reservations.filter(r=>r.date===T&&ACTIVE(r)).length;out.push(`Révisions : ${n} place(s) réservée(s) aujourd'hui sur ${totalSeats()}`)}
+ else if(T<DB.config.start)out.push(`Période de révisions du ${fmtDate(DB.config.start,true).replace(/^\S+ /,'')} au ${fmtDate(DB.config.end,true).replace(/^\S+ /,'')}`);
+ return out.concat(BIB.tickerUpcoming());
+}
+function renderClock(){
+ const n=now(),sim=!!DB.config.simNow,el=$('#clock');if(!el)return;
+ el.innerHTML=`${cap1(fmtDate(d2k(n),true))} · ${fmtMin(n.getHours()*60+n.getMinutes())}${sim?'<span class="sim">heure simulée</span>':''}`;
+}
+function render(){
+ fixSlot();BIB.setActiveTab(UI.tab);BIB.ticker(tickerItems());renderClock();
+ const m=$('#main');
+ if(UI.tab==='resa')m.innerHTML=`<div class="layout"><div><div class="card">${calendarHTML()}</div><div class="card">${slotHTML()}</div><div class="card">${backupHTML()}</div></div><div class="card">${panoramaHTML()}</div></div>`;
+ else if(UI.tab==='search'){m.innerHTML=searchHTML();renderSearch()}
+ else if(UI.tab==='list')m.innerHTML=listHTML();
+ else if(UI.tab==='stats')m.innerHTML=statsHTML();
+ else if(UI.tab==='settings'){m.innerHTML=settingsHTML();mountSettings()}
+ else if(UI.tab==='about')m.innerHTML=aboutHTML();
+}
+async function goTab(id){
+ if(id===UI.tab)return;
+ if(UI.tab==='settings'&&editorRef&&editorRef.isDirty()&&!await ask('Quitter sans enregistrer ?','Les modifications du plan seront perdues.',{ok:'Quitter',danger:true}))return;
+ if(id==='settings'&&!await BIB.unlock())return;
+ UI.tab=id;closeDrawer();window.scrollTo(0,0);render();
+}
+
+/* ---------- événements ---------- */
+const H={
+ day:d=>{UI.date=d.date;render()},
+ now:()=>{const n=now(),k=d2k(n);if(!periodDays().includes(k)){toast("Aujourd'hui n'est pas dans la période de réservation.",true);return}UI.date=k;UI.start=Math.floor((n.getHours()*60+n.getMinutes())/30)*30;const h=hoursOf(k);if(h&&UI.start<h.o)UI.start=h.o;render()},
+ seat:d=>{const st=seatState(UI.date,d.seat,UI.start,UI.start+UI.dur);if(st==='free')openBooking(d.space,d.seat);else openDetail(UI.date,d.seat)},
+ bookFromDetail:d=>{const sp=spaces().find(s=>seatLabels(s).includes(d.seat));if(sp)openBooking(sp.id,d.seat)},
+ closeDrawer:()=>closeDrawer(),
+ addPerson:()=>{const dr=UI.draft,free=freeSeatsIn(dr.spaceId,dr.date,dr.start,dr.end).filter(l=>!dr.people.some(p=>p.seat===l));if(!free.length){dr.err='Plus de place libre dans cet espace sur ce créneau.';renderDrawer();return}dr.people.push({seat:free[0],nom:'',prenom:'',carte:'',contact:''});dr.err='';renderDrawer()},
+ removePerson:d=>{UI.draft.people.splice(+d.i,1);renderDrawer()},
+ confirmBooking:()=>confirmBooking(),
+ arrive:d=>doAction('arrive',d.id),unarrive:d=>doAction('unarrive',d.id),noshow:d=>doAction('noshow',d.id),lateArrive:d=>doAction('lateArrive',d.id),
+ arriveGroup:d=>doAction('arriveGroup',d.id),noshowGroup:d=>doAction('noshowGroup',d.id),cancel:d=>doAction('cancel',d.id),cancelGroup:d=>doAction('cancelGroup',d.id),
+ print:()=>BIB.printHTML($('#dayList h2').textContent,$('#dayList').innerHTML.replace(/<h2>.*?<\/h2>/,'')),
+ metric:d=>{UI.metric=d.m;render()},
+ exportStats:()=>exportStats(),exportRes:()=>exportRes(),
+ sendMail:()=>sendMail(),
+ setTab:async d=>{if(editorRef&&editorRef.isDirty()&&!await ask('Quitter sans enregistrer ?','Les modifications du plan seront perdues.',{ok:'Quitter',danger:true}))return;UI.setTab=d.t;render()},
+ saveSettings:()=>saveSettings(),cancelSettings:()=>{render();toast('Modifications annulées')},
+ simApply:()=>{DB.config.simNow=$('#simNow').value;save();autoRelease();render();toast('Heure simulée appliquée')},
+ simReset:()=>{DB.config.simNow='';save();autoRelease();render();toast("Retour à l'heure réelle")},
+ exportJson:()=>exportBackup(),importJson:()=>importBackup(),
+ anonymize:async()=>{if(!await ask('Anonymiser toutes les réservations ?','Les noms, numéros de carte et contacts seront supprimés définitivement. Faites une sauvegarde avant.',{ok:'Anonymiser',danger:true}))return;
+  const map={};DB.reservations.forEach(r=>{if(r.user.anon)return;const k=personKey(r.user);if(!map[k])map[k]='p'+uid();r.user={anon:true,hasCard:hasCard(r),pk:map[k]}});save();render();toast('Données personnelles supprimées')},
+ resetAll:async()=>{if(!await ask('Tout effacer dans ce module ?','Réservations, période, horaires et plan reviennent à zéro. Pensez à sauvegarder avant.',{ok:'Tout effacer',danger:true}))return;DB={config:defaultConfig(),reservations:[]};save();closeDrawer();render();toast('Module réinitialisé')}
+};
+document.addEventListener('click',e=>{
+ const tb=e.target.closest('.hdr nav button');if(tb){goTab(tb.dataset.tab);return}
+ if(e.target.id==='ov'){closeDrawer();return}
+ const t=e.target.closest('[data-act]');if(!t||t.disabled)return;const f=H[t.dataset.act];if(f)f(t.dataset,e);
+});
+function onChange(e){
+ const t=e.target,k=t.dataset.ch;if(!k)return;
+ if(k==='pf'){UI.draft.people[+t.dataset.i][t.dataset.f]=t.value;return}
+ if(k==='q'){UI.q=t.value;renderSearch();return}
+ if(e.type==='input')return;
+ if(k==='start'){UI.start=+t.value;render()}
+ else if(k==='dur'){UI.dur=+t.value;render()}
+ else if(k==='onlyFree'){UI.onlyFree=t.checked;render()}
+ else if(k==='pseat'){UI.draft.people[+t.dataset.i].seat=t.value;renderDrawer()}
+ else if(k==='qstatus'){UI.qstatus=t.value;renderSearch()}
+ else if(k==='listDate'){UI.listDate=t.value;render()}
+ else if(k==='listCancelled'){UI.listCancelled=t.checked;render()}
+}
+document.addEventListener('input',onChange);document.addEventListener('change',onChange);
+document.addEventListener('keydown',e=>{if(e.key==='Escape'&&!document.querySelector('.mdl-ov'))closeDrawer()});
+document.addEventListener('bib:lock',()=>{if(UI.tab==='settings'){UI.tab='resa';render()}});
+window.addEventListener('beforeunload',e=>{if(editorRef&&editorRef.isDirty()){e.preventDefault();e.returnValue=''}});
+BIB.onExternalChange(k=>{if(k===KEY||k==='bib-commun'){load();if(UI.tab!=='settings')render();if(UI.detail)renderDrawer();toast('Données mises à jour')}});
+
+/* ---------- démarrage ---------- */
+BIB.header({module:'Places de révision',tabs:TABS,active:'resa'});
+$('.hdr .right').insertAdjacentHTML('afterbegin','<span class="hclock" id="clock"></span>');
+load();autoRelease();
+if(common().retention.auto)anonymizeOlder(common().retention.months);
+render();
+setInterval(()=>{renderClock();if(autoRelease()){if(UI.tab!=='settings')render();if(UI.detail)renderDrawer()}BIB.ticker(tickerItems())},30000);
+</script>
+</body>
+</html>

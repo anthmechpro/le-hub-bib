@@ -1,0 +1,120 @@
+<!DOCTYPE html>
+<html lang="fr">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="robots" content="noindex,nofollow">
+<title>Annuaire interne</title>
+<link rel="icon" href="assets/favicon.svg" type="image/svg+xml">
+<link rel="stylesheet" href="assets/bib.css">
+<style>
+.dir{display:grid;grid-template-columns:repeat(auto-fill,minmax(280px,1fr));gap:12px}
+.pc{background:#fff;border-radius:10px;box-shadow:0 0 0 1px var(--line);padding:14px 16px;display:flex;gap:12px;align-items:center}
+.pc .av{width:40px;height:40px;border-radius:50%;background:var(--line2);display:flex;align-items:center;justify-content:center;font-weight:700;color:var(--soft);flex-shrink:0;font-size:14px}
+.pc .who{flex:1;min-width:0}
+.pc .who b{display:block;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.pc .who span{display:block;color:var(--soft);font-size:13px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.tel{border:0;background:var(--brand);color:var(--ink);font-weight:700;font-size:17px;border-radius:8px;padding:6px 12px;cursor:pointer;font-variant-numeric:tabular-nums;white-space:nowrap}
+.tel:hover{filter:brightness(.95)}
+.tel.none{background:var(--line2);color:var(--mute);font-weight:500;font-size:13px;cursor:default}
+.grp{font-size:11px;font-weight:600;letter-spacing:1.2px;color:var(--mute);text-transform:uppercase;margin:22px 0 10px}
+.ed table{width:100%;border-collapse:collapse}
+.ed th{font-size:12px;color:var(--mute);font-weight:500;text-align:left;padding:6px 4px;border-bottom:1px solid var(--line)}
+.ed td{padding:4px;border-bottom:1px solid var(--line2)}
+.ed input{width:100%;padding:6px 8px;border:1px solid var(--line);border-radius:6px;background:#fff}
+@media print{.pc{box-shadow:none;border:1px solid #bbb}.tel{background:none;border:0;font-size:14px}}
+</style>
+</head>
+<body>
+<main id="main"></main>
+<script src="assets/core.js"></script>
+<script>
+'use strict';
+const {$,esc,norm,toast,ask,today}=BIB;
+const KEY='bib-annuaire';
+const FIELDS=[['nom','Nom'],['prenom','Prénom'],['fonction','Fonction'],['service','Service ou pôle'],['poste','N° de poste']];
+let D;
+function load(){D=BIB.read(KEY);if(!D||!Array.isArray(D.people))D={people:[],updated:0}}
+function save(){D.updated=Date.now();BIB.write(KEY,D)}
+const ui={tab:'list',q:'',group:'service'};
+const TABS=[{id:'list',label:'Annuaire'},{id:'edit',label:'Modifier'}];
+const fullName=p=>[p.prenom,p.nom].filter(Boolean).join(' ')||'(sans nom)';
+const initials=p=>((p.prenom||'')[0]||'')+((p.nom||'')[0]||'')||'?';
+
+/* ---------- consultation ---------- */
+function listHTML(){
+ const q=norm(ui.q);
+ const list=D.people.filter(p=>!q||norm([p.nom,p.prenom,p.fonction,p.service,p.poste].join(' ')).includes(q))
+  .sort((a,b)=>(a.nom||'').localeCompare(b.nom||'','fr')||(a.prenom||'').localeCompare(b.prenom||'','fr'));
+ let body='';
+ if(!D.people.length)body=`<div class="card"><h3>L'annuaire est vide sur ce poste</h3><p class="muted" style="margin:0 0 12px">Importez le fichier de l'annuaire (CSV) fourni par le référent, ou saisissez les contacts dans l'onglet « Modifier ».</p><div class="row"><button class="btn sm pri" data-act="goEdit">Remplir ou importer</button></div></div>`;
+ else if(!list.length)body='<p class="muted">Aucun contact ne correspond à la recherche.</p>';
+ else if(ui.group==='service'){
+  const groups={};list.forEach(p=>{const g=p.service||'Autres';(groups[g]=groups[g]||[]).push(p)});
+  body=Object.keys(groups).sort((a,b)=>a==='Autres'?1:b==='Autres'?-1:a.localeCompare(b,'fr')).map(g=>`<div class="grp">${esc(g)} · ${groups[g].length}</div><div class="dir">${groups[g].map(card).join('')}</div>`).join('');
+ }else body=`<div class="dir" style="margin-top:6px">${list.map(card).join('')}</div>`;
+ return `<div class="bar"><input id="q" class="min" style="flex:1;min-width:220px;padding:8px 10px" placeholder="Rechercher un nom, une fonction, un numéro…" value="${esc(ui.q)}" aria-label="Rechercher">
+  <div class="seg"><button data-act="group" data-g="service" class="${ui.group==='service'?'on':''}">Par service</button><button data-act="group" data-g="alpha" class="${ui.group==='alpha'?'on':''}">A à Z</button></div>
+  <button class="btn sm ghost" data-act="print">Imprimer</button></div><div id="res">${body}</div>`;
+}
+function card(p){
+ return `<div class="pc"><span class="av" aria-hidden="true">${esc(initials(p).toUpperCase())}</span><div class="who"><b>${esc(fullName(p))}</b><span>${esc(p.fonction||'')}</span></div>
+  ${p.poste?`<button class="tel" data-act="copy" data-v="${esc(p.poste)}" title="Copier le numéro">${esc(p.poste)}</button>`:'<span class="tel none">—</span>'}</div>`;
+}
+
+/* ---------- modification (protégée) ---------- */
+function editHTML(){
+ const rows=D.people.map((p,i)=>`<tr>${FIELDS.map(([k,l])=>`<td><input data-i="${i}" data-k="${k}" value="${esc(p[k]||'')}" aria-label="${l}"${k==='poste'?' inputmode="tel" style="max-width:110px"':''}></td>`).join('')}<td><button class="btn sm ghost red" data-act="del" data-i="${i}" aria-label="Supprimer">×</button></td></tr>`).join('');
+ return `<div class="note y" style="margin-top:0"><b>Ces informations restent sur ce poste.</b> Elles ne sont jamais publiées sur GitHub, car le dépôt est public. Pour les autres postes ou sessions : exportez le fichier, rangez-le dans un dossier partagé de l'équipe, puis importez-le sur chaque poste.</div>
+ <div class="card ed"><div class="row" style="margin-bottom:10px"><h3 style="margin:0">${D.people.length} contact(s)</h3><span class="sp1"></span>
+  <button class="btn sm pri" data-act="add">+ Ajouter un contact</button><button class="btn sm" data-act="import">Importer (CSV)</button><button class="btn sm" data-act="export">Exporter (CSV)</button>${D.people.length?'<button class="btn sm ghost red" data-act="clear">Tout effacer</button>':''}</div>
+  <div class="tw"><table><thead><tr>${FIELDS.map(([,l])=>`<th>${l}</th>`).join('')}<th></th></tr></thead><tbody>${rows||'<tr><td colspan="6" class="muted">Aucun contact.</td></tr>'}</tbody></table></div>
+  <p class="hint">Les modifications sont enregistrées automatiquement. Pour un numéro général (accueil, banque de prêt…), mettez son nom dans « Nom » et laissez « Prénom » vide.</p>
+  <p class="hint">Format du fichier CSV (Excel, séparateur point-virgule) : une ligne d'en-tête <code>Nom;Prénom;Fonction;Service;Poste</code>, puis une ligne par personne.</p></div>`;
+}
+function parseCSV(text){
+ text=text.replace(/^﻿/,'');const first=text.split(/\r?\n/)[0]||'';const sep=(first.match(/;/g)||[]).length>=(first.match(/,/g)||[]).length?';':',';
+ const rows=[];let row=[],f='',q=false;
+ for(let i=0;i<text.length;i++){const c=text[i];
+  if(q){if(c==='"'){if(text[i+1]==='"'){f+='"';i++}else q=false}else f+=c;continue}
+  if(c==='"')q=true;else if(c===sep){row.push(f);f=''}else if(c==='\n'||c==='\r'){if(c==='\r'&&text[i+1]==='\n')i++;row.push(f);rows.push(row);row=[];f=''}else f+=c}
+ if(f||row.length){row.push(f);rows.push(row)}
+ return rows.filter(r=>r.some(x=>x.trim()));
+}
+function fromCSV(text){
+ const rows=parseCSV(text);if(!rows.length)return null;
+ const h=rows[0].map(x=>norm(x).normalize('NFD').replace(/[̀-ͯ]/g,''));
+ const idx={nom:h.findIndex(x=>x==='nom'),prenom:h.findIndex(x=>x.startsWith('prenom')),fonction:h.findIndex(x=>x.startsWith('fonction')),service:h.findIndex(x=>x.startsWith('service')||x.startsWith('pole')),poste:h.findIndex(x=>x.startsWith('poste')||x.startsWith('n°')||x.startsWith('numero')||x.startsWith('tel'))};
+ const hasHeader=idx.nom>=0||idx.poste>=0;
+ const map=hasHeader?idx:{nom:0,prenom:1,fonction:2,service:3,poste:4};
+ return (hasHeader?rows.slice(1):rows).map(r=>{const p={};for(const k in map)p[k]=map[k]>=0?String(r[map[k]]||'').trim():'';return p}).filter(p=>p.nom||p.prenom||p.poste);
+}
+
+/* ---------- rendu & événements ---------- */
+function render(){BIB.setActiveTab(ui.tab);BIB.ticker([...BIB.tickerBase(),...BIB.tickerUpcoming()]);$('#main').innerHTML=ui.tab==='list'?listHTML():editHTML()}
+function refreshList(){const r=$('#res');if(r){const tmp=document.createElement('div');tmp.innerHTML=listHTML();r.replaceWith(tmp.querySelector('#res'))}}
+async function goTab(id){if(id===ui.tab)return;if(id==='edit'&&!await BIB.unlock())return;ui.tab=id;render()}
+document.addEventListener('click',async e=>{
+ const tb=e.target.closest('.hdr nav button');if(tb){goTab(tb.dataset.tab);return}
+ const t=e.target.closest('[data-act]');if(!t)return;const a=t.dataset.act,i=+t.dataset.i;
+ if(a==='goEdit')goTab('edit');
+ if(a==='group'){ui.group=t.dataset.g;render()}
+ if(a==='print')BIB.printHTML('Annuaire interne',`<table><tr><th>Nom</th><th>Prénom</th><th>Fonction</th><th>Service</th><th>Poste</th></tr>${D.people.slice().sort((x,y)=>(x.nom||'').localeCompare(y.nom||'','fr')).map(p=>`<tr><td>${esc(p.nom)}</td><td>${esc(p.prenom)}</td><td>${esc(p.fonction)}</td><td>${esc(p.service)}</td><td><b>${esc(p.poste)}</b></td></tr>`).join('')}</table>`);
+ if(a==='copy'){try{await navigator.clipboard.writeText(t.dataset.v);toast(`Numéro ${t.dataset.v} copié`)}catch(_){toast(`Poste ${t.dataset.v}`)}}
+ if(a==='add'){D.people.unshift({nom:'',prenom:'',fonction:'',service:'',poste:''});save();render();const f=document.querySelector('input[data-i="0"][data-k="nom"]');if(f)f.focus()}
+ if(a==='del'){const p=D.people[i];if(await ask('Supprimer ce contact ?',esc(fullName(p)),{ok:'Supprimer',danger:true})){D.people.splice(i,1);save();render()}}
+ if(a==='clear'){if(await ask("Effacer tout l'annuaire de ce poste ?",'Pensez à exporter le fichier avant.',{ok:'Tout effacer',danger:true})){D.people=[];save();render()}}
+ if(a==='export'){BIB.csv(`annuaire-bib-${today()}.csv`,[FIELDS.map(([,l])=>l),...D.people.map(p=>FIELDS.map(([k])=>p[k]||''))]);toast('Annuaire exporté')}
+ if(a==='import'){const f=await BIB.pickFile('.csv,.txt');if(!f)return;const list=fromCSV(f.text);if(!list||!list.length){toast('Aucun contact trouvé dans ce fichier',true);return}
+  const mode=D.people.length?await BIB.dialog({title:'Importer l\'annuaire',text:`${list.length} contact(s) trouvé(s). Ils remplacent les ${D.people.length} contact(s) actuels de ce poste.`,ok:'Remplacer'}):true;
+  if(!mode)return;D.people=list;save();render();toast(`${list.length} contact(s) importé(s)`)}
+});
+document.addEventListener('input',e=>{const el=e.target;if(el.id==='q'){ui.q=el.value;refreshList();return}
+ if(el.dataset.k&&el.dataset.i!==undefined){D.people[+el.dataset.i][el.dataset.k]=el.value;save()}});
+document.addEventListener('bib:lock',()=>{if(ui.tab==='edit'){ui.tab='list';render()}});
+BIB.onExternalChange(k=>{if(k===KEY){load();if(ui.tab==='list')render()}});
+BIB.header({module:'Annuaire interne',tabs:TABS,active:'list'});
+load();render();
+</script>
+</body>
+</html>
